@@ -7,6 +7,7 @@ requires-python = ">=3.11"
 license = "Apache-2.0 OR MIT"
 license-files = ["LICENSE-APACHE", "LICENSE-MIT"]
 dependencies = [
+    "av>=14",
     "hdc-py>=0.2.1,<0.3",
     "numpy>=1.26",
     "ohos-test-ime>=0.1,<0.2",
@@ -36,7 +37,6 @@ build-backend = "uv_build"
 dev = [
     "ruff>=0.14",
     "pyrefly>=0.40",
-    "av>=14",
 ]
 
 [tool.ruff]

@@ -8,6 +8,8 @@ the media element's API; these tests cover what only a running embedder shows.
 """
 
 import json
+import re
+import statistics
 import time
 
 import pytest
@@ -15,9 +17,21 @@ from selenium.common.exceptions import JavascriptException
 
 from servo_embedder_tests.oracles import wait_until
 from servo_embedder_tests.recording import ScreenRecorder
-from servo_embedder_tests.video_frames import FPS, FRAMES, SIZES, VIDEO, frame_at, playback_metrics, recorded_frames
+from servo_embedder_tests.video_frames import (
+    FPS,
+    FRAMES,
+    SIZES,
+    SOUND,
+    VIDEO,
+    av_offsets,
+    beeps,
+    frame_at,
+    playback_metrics,
+    recorded_frames,
+    recorded_sound,
+)
 
-from .video_page import VideoPage
+from .video_page import VideoPage, arkweb_av_offsets
 
 # How far, in frames, the frame drawn may be from the one `currentTime` names, which media backends update less often.
 TIME_TOLERANCE = FPS // 2
@@ -32,6 +46,12 @@ WRAP_SLACK = 5
 MEMORY_SECONDS = 30
 MEMORY_WARMUP_SECONDS = 5
 MAX_GROWTH_MB_PER_S = 1.0
+# Sound and picture in a screen recording: how much the delay of the sound after the picture may vary over the clip,
+# and how much later or earlier than in ArkWeb's playback the sound may come (ITU-R BT.1359's detectability
+# thresholds). The recorder itself delays the sound by about 260 ms on a HarmonyOS phone, so the delay alone says
+# little.
+MAX_SYNC_SPREAD_MS = 45
+SYNC_RANGE_MS = (-45, 125)
 # Smooth enough, in a screen recording: frames of the video the screen never showed, and the longest any frame stayed.
 # Recordings of servoshell on a HarmonyOS phone show holds of 33 to 51 ms and no dropped frames.
 MAX_DROPPED = 0.05
@@ -299,3 +319,69 @@ def test_back_leaves_fullscreen(video, servo, device):
     assert not left["fullscreen"], f"still fullscreen after Back: {left}"
     assert device.has_focus(servo.app.pid), "Back closed servoshell instead of leaving fullscreen"
     assert video.driver.current_url == url, "Back left the page instead of leaving fullscreen"
+
+
+def _playback_streams(device, pid: int) -> list[str]:
+    """The system's audio playback streams of the app with the process `pid`, as `hidumper` describes them. On
+    OpenHarmony the media service plays the stream, so it has the app's user id but the service's process id."""
+    uid = re.search(r"Uid:\s+(\d+)", device.shell(f"grep Uid /proc/{pid}/status"))
+    owner = rf"Process Id: {pid}\b" + (rf"|User Id: {uid.group(1)}\b" if uid else "")
+    dump = device.shell("hidumper -s AudioDistributed -a '-p'")
+    return [block for block in re.split(r"\n\s*Stream \d+\n", dump) if re.search(owner, block)]
+
+
+def test_plays_sound(video, servo):
+    video.open(SOUND).play()
+    video.wait_for_time(1.0)
+    if video.device is not None:
+        streams = _playback_streams(video.device, servo.app.pid)
+        assert any("Status: RUNNING" in stream for stream in streams), f"servoshell plays no sound: {streams}"
+    _screen_advances(video, "sound")
+
+
+@pytest.mark.platform("ohos")
+def test_sound_stays_in_sync(video, device, pages, artifacts, request):
+    recorder = ScreenRecorder(device)
+    if not recorder.available():
+        pytest.skip("needs the HarmonyOS screen recorder")
+    video.open(SOUND)
+    with recorder.record(artifacts / "recording.mp4"):
+        video.play()
+        box = video.screen_box()
+        video.wait_for_time(7.0)
+    offsets = av_offsets(artifacts / "recording.mp4", box, device.screen_size()[0])
+    result = {"servoshell": offsets}
+    try:
+        assert len(offsets) >= 5, f"the recording has the sound of only {len(offsets)} of the seconds: {offsets}"
+        delays = sorted(delay for _, delay in offsets)
+        assert delays[-1] - delays[0] <= MAX_SYNC_SPREAD_MS, f"the sound drifts against the picture: {offsets}"
+        viewer = request.config.getoption("arkweb_viewer")
+        if viewer:
+            reference = arkweb_av_offsets(
+                device,
+                pages,
+                viewer,
+                request.config.getoption("arkweb_viewer_ability"),
+                video.js("devicePixelRatio"),
+                artifacts / "arkweb.mp4",
+            )
+            result["arkweb"] = reference
+            assert reference, "no beeps found in ArkWeb's recording"
+            relative = statistics.median(delays) - statistics.median(delay for _, delay in reference)
+            assert SYNC_RANGE_MS[0] <= relative <= SYNC_RANGE_MS[1], f"the sound comes {relative:+.0f} ms off ArkWeb's"
+    finally:
+        (artifacts / "sync.json").write_text(json.dumps(result), encoding="utf-8")
+
+
+@pytest.mark.platform("ohos")
+def test_muted_video_is_silent(video, device, artifacts):
+    recorder = ScreenRecorder(device)
+    if not recorder.available():
+        pytest.skip("needs the HarmonyOS screen recorder")
+    video.open(SOUND, muted=True)
+    with recorder.record(artifacts / "recording.mp4"):
+        video.play()
+        video.wait_for_time(3.5)
+    samples, rate, _ = recorded_sound(artifacts / "recording.mp4")
+    heard = beeps(samples, rate) if rate else []
+    assert not heard, f"the muted video played the beeps of seconds {[second for _, second in heard]}"

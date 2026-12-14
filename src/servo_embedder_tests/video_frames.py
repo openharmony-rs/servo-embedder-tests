@@ -33,6 +33,8 @@ class Video:
     width: int
     height: int
     frames: int
+    # Whether it has a sound track with a beep at the start of every second (`beep_pitch`).
+    sound: bool = False
 
     def __str__(self) -> str:
         return f"{self.width}x{self.height}"
@@ -45,7 +47,35 @@ SIZES = [
     Video(f"frames-{width}x{height}.mp4", width, height, 6 * FPS)
     for width, height in ((320, 240), (350, 198), (360, 640), (640, 480), (1280, 720), (1920, 1080))
 ]
+SOUND = Video("frames-sound.mp4", 640, 360, 10 * FPS, sound=True)
 FRAMES = VIDEO.frames
+BEEP_SECONDS = 0.1
+
+
+def beep_pitch(second: int) -> float:
+    """The pitch in Hz of the beep that starts second `second` of a video with sound."""
+    return 500.0 + 100.0 * second
+
+
+def beeps(samples: np.ndarray, rate: int) -> list[tuple[float, int]]:
+    """(time in seconds, second it starts) of each beep in mono `samples`, from where it gets loud and its pitch.
+    Beeps whose pitch is not one of `beep_pitch` are left out."""
+    window = int(rate * 0.005)
+    loudness = np.sqrt(np.convolve(samples.astype(np.float64) ** 2, np.ones(window) / window, mode="same"))
+    threshold = max(0.1 * float(loudness.max(initial=0.0)), 1e-4)
+    found = []
+    position = 0
+    while (above := np.flatnonzero(loudness[position:] > threshold)).size:
+        start = position + int(above[0])
+        piece = samples[start + window : start + int(rate * BEEP_SECONDS) - window]
+        if piece.size > window:
+            spectrum = np.abs(np.fft.rfft(piece * np.hanning(piece.size)))
+            pitch = float(np.argmax(spectrum)) * rate / piece.size
+            second = round((pitch - beep_pitch(0)) / (beep_pitch(1) - beep_pitch(0)))
+            if second >= 0 and abs(pitch - beep_pitch(second)) < 25:
+                found.append((start / rate, second))
+        position = start + int(rate * BEEP_SECONDS * 2)
+    return found
 
 
 def check_bits(index: int) -> int:
@@ -160,3 +190,37 @@ def playback_metrics(shown: list[tuple[float, int | None]]) -> dict[str, float |
         "unreadable": sum(started <= t <= ended for t in unreadable_at),
         "duration_ms": round(ended - started, 1),
     }
+
+
+def recorded_sound(recording: Path) -> tuple[np.ndarray, int, float]:
+    """The sound track of a recording as mono float samples, their rate, and when it starts in the recording in
+    seconds; no samples if it has none."""
+    import av
+
+    with av.open(str(recording)) as container:
+        if not container.streams.audio:
+            return np.zeros(0, dtype=np.float32), 0, 0.0
+        stream = container.streams.audio[0]
+        rate = stream.codec_context.sample_rate
+        start = float(stream.start_time * stream.time_base) if stream.start_time is not None else 0.0
+        resampler = av.AudioResampler(format="flt", layout="mono", rate=rate)
+        pieces = [
+            out.to_ndarray().reshape(-1) for frame in container.decode(stream) for out in resampler.resample(frame)
+        ]
+    return (np.concatenate(pieces) if pieces else np.zeros(0, dtype=np.float32)), rate, start
+
+
+def av_offsets(recording: Path, box: Box, screen_width: float) -> list[tuple[int, float]]:
+    """(second, milliseconds) of how much later the beep that starts each second of a video with sound is heard in a
+    screen recording than the frame that starts it is first shown; negative when the sound comes first. Leaves out
+    the first second, whose frame shows before playback starts."""
+    shown: dict[int, float] = {}
+    for time, index in recorded_frames(recording, box, screen_width):
+        if index is not None:
+            shown.setdefault(index, time)
+    samples, rate, start = recorded_sound(recording)
+    return [
+        (second, round((time + start) * 1000 - shown[second * FPS], 1))
+        for time, second in (beeps(samples, rate) if rate else [])
+        if second > 0 and second * FPS in shown
+    ]

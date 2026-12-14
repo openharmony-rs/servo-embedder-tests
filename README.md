@@ -30,12 +30,16 @@ exit_code = servo_embedder_tests.run_tests(["--hdc-target", "<serial>", "--expec
 
 `run` takes any pytest option. See `--help` for all options.
 
-The `media/` scenarios play `pages/media/frames.mp4`, whose frames show their own index as black and white cells,
+The `media/` scenarios play videos from `pages/media/` whose frames show their own index as black and white cells,
 and check which frame the page draws (through a canvas) and which one the screen shows: that playback starts and
-keeps time, seeks, pauses, ends and loops, and on devices that it plays on after the app comes back from the
-background. On HarmonyOS, `test_plays_smoothly_on_screen` also records the screen with the system screen recorder,
-counts the frames the screen skipped or held, and deletes the recording from the gallery. WPT covers the media
-element's API; these cover what reaches the screen. `uv run scripts/make_frame_video.py` makes the video.
+keeps time, seeks, pauses, ends and loops, at sizes decoders pad differently, fullscreen, that servoshell's memory
+stays flat while it plays, and on devices that it plays on after the app comes back from the background. One video
+has a beep at the start of every second: servoshell must play it (on devices, the system lists its audio stream),
+and not when muted. On HarmonyOS, scenarios also record the screen with the system screen recorder, which records the
+apps' sound too, and delete the recording from the gallery: they count the frames the screen skipped or held, and
+measure how far the sound is from the picture. The recorder itself delays the sound, so with `--arkweb-viewer` the
+same video played by ArkWeb is the reference. WPT covers the media element's API; these cover what reaches the screen
+and the speaker. `uv run scripts/make_frame_video.py` makes the videos.
 
 The IME scenarios need the test IME from ohos-ime, built as a feature module of servoshell's bundle
 (signed with servoshell's profile) or standalone: `run --test-ime org.servo.servo`.
