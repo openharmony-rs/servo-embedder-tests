@@ -11,11 +11,24 @@ from fractions import Fraction
 from pathlib import Path
 
 import av
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from servo_embedder_tests import video_frames as vf
 
 MEDIA = Path(__file__).parent.parent / "src/servo_embedder_tests/pages/media"
+RATE = 48000
+
+
+def sound(video: vf.Video) -> np.ndarray:
+    """Silence with a beep at the start of every second, in mono float samples."""
+    samples = np.zeros(round(video.frames / vf.FPS * RATE), dtype=np.float32)
+    length = round(vf.BEEP_SECONDS * RATE)
+    fade = np.minimum(1, np.minimum(np.arange(length), np.arange(length)[::-1]) / (0.005 * RATE))
+    for second in range(round(video.frames / vf.FPS)):
+        t = np.arange(length) / RATE
+        samples[second * RATE : second * RATE + length] = 0.5 * fade * np.sin(2 * np.pi * vf.beep_pitch(second) * t)
+    return samples
 
 
 def render(video: vf.Video, index: int, font: ImageFont.FreeTypeFont | ImageFont.ImageFont) -> Image.Image:
@@ -68,11 +81,23 @@ def write(video: vf.Video, path: Path) -> None:
         codec = stream.codec_context
         codec.width, codec.height, codec.pix_fmt = video.width, video.height, "yuv420p"
         stream.time_base = Fraction(1, vf.FPS)
+        audio = container.add_stream("aac", rate=RATE, layout="mono") if video.sound else None
+        samples = sound(video) if video.sound else np.zeros(0, dtype=np.float32)
+        written = 0
         for index in range(video.frames):
             frame = av.VideoFrame.from_image(render(video, index, font))
             frame.pts = index
             container.mux(stream.encode(frame))
+            # The sound up to the end of this frame, in AAC's frames of 1024 samples.
+            while audio is not None and written < min(samples.size, (index + 1) * RATE // vf.FPS):
+                chunk = samples[written : written + 1024]
+                piece = av.AudioFrame.from_ndarray(chunk.reshape(1, -1), format="fltp", layout="mono")
+                piece.sample_rate, piece.pts = RATE, written
+                container.mux(audio.encode(piece))
+                written += chunk.size
         container.mux(stream.encode(None))
+        if audio is not None:
+            container.mux(audio.encode(None))
 
 
 def verify(video: vf.Video, path: Path) -> None:
@@ -88,6 +113,15 @@ def verify(video: vf.Video, path: Path) -> None:
                 raise SystemExit(f"{path.name}: frame at pts {frame.pts} reads as {read}, expected {expected}")
     if count != video.frames:
         raise SystemExit(f"{path.name}: {count} frames decoded, expected {video.frames}")
+    if video.sound:
+        with av.open(str(path)) as container:
+            stream = container.streams.audio[0]
+            decoded = np.concatenate([frame.to_ndarray()[0] for frame in container.decode(stream)])
+            rate = stream.codec_context.sample_rate
+        found = vf.beeps(decoded, rate)
+        expected = list(range(round(video.frames / vf.FPS)))
+        if [second for _, second in found] != expected or any(abs(t - s) > 0.01 for t, s in found):
+            raise SystemExit(f"{path.name}: beeps at {found}, expected one at the start of each of {expected}")
 
 
 def main() -> None:
@@ -95,7 +129,7 @@ def main() -> None:
     parser.add_argument("output", nargs="?", type=Path, default=MEDIA, help="directory to write the videos into")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    for video in [vf.VIDEO, *vf.SIZES]:
+    for video in [vf.VIDEO, *vf.SIZES, vf.SOUND]:
         path = args.output / video.name
         write(video, path)
         verify(video, path)

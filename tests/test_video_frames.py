@@ -1,3 +1,6 @@
+from pathlib import Path
+
+import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
@@ -103,3 +106,25 @@ def test_playback_metrics_count_a_jump_back_at_the_end():
 def test_playback_metrics_rate_of_timestamps_that_do_not_advance():
     assert vf.playback_metrics([(0.0, n) for n in range(40)])["rate"] == 0
     assert vf.playback_metrics([(33.3 * n, n) for n in range(40)])["rate"] == pytest.approx(30, abs=0.1)
+
+
+MEDIA = Path(vf.__file__).parent / "pages" / "media"
+
+
+def test_beeps_by_their_pitch_in_noise():
+    rate = 48000
+    rng = np.random.default_rng(1)
+    samples = rng.normal(0, 0.01, rate * 4).astype(np.float32)
+    for second in (0, 2, 3):
+        start = second * rate + 1234
+        t = np.arange(int(vf.BEEP_SECONDS * rate)) / rate
+        samples[start : start + t.size] += 0.4 * np.sin(2 * np.pi * vf.beep_pitch(second) * t)
+    found = vf.beeps(samples, rate)
+    assert [second for _, second in found] == [0, 2, 3]
+    assert all(abs(time - (second * rate + 1234) / rate) < 0.006 for time, second in found)
+
+
+def test_the_sound_video_is_in_sync_with_itself():
+    offsets = vf.av_offsets(MEDIA / vf.SOUND.name, (0, 0, vf.SOUND.width, vf.SOUND.height), vf.SOUND.width)
+    assert [second for second, _ in offsets] == list(range(1, 10))
+    assert all(abs(delay) <= 10 for _, delay in offsets), offsets

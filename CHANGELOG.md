@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- Video playback scenarios (`media/`): playback, speed, seeking, pausing, the end, looping and returning from the
-  background, read from the frames the page draws and the screen shows; on HarmonyOS also from a screen recording.
+- Video playback scenarios (`media/`): playback, speed, seeking, pausing, the end, looping, sizes, fullscreen, memory
+  and returning from the background, read from the frames the page draws and the screen shows; sound, muting and,
+  on HarmonyOS, sound in sync with the picture, also from a screen recording.
 - The fixture server answers byte-range requests.
+- New dependency `av` (PyAV), to read the sound of screen recordings.
 
 ## 0.3.0
 

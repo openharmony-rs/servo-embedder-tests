@@ -13,7 +13,7 @@
 </style>
 </head>
 <body>
-<video id="video" preload="auto" muted playsinline></video>
+<video id="video" preload="auto" playsinline></video>
 <div id="controls">
   <button id="play">Play</button><button id="pause">Pause</button><button id="fullscreen">Full screen</button>
 </div>
@@ -29,6 +29,7 @@ const video = document.getElementById("video");
 const status = document.getElementById("status");
 const params = new URLSearchParams(location.search);
 video.loop = params.has("loop");
+video.defaultMuted = params.has("muted");
 video.src = params.get("src") || "frames.mp4";
 
 const canvas = document.createElement("canvas");
@@ -94,6 +95,8 @@ function play() {
   video.play().catch(error => log.push({ name: "play-rejected", t: performance.now(), message: String(error) }));
 }
 document.getElementById("play").addEventListener("click", play);
+// For engines a test can't drive through WebDriver: the first tap anywhere starts playback.
+if (params.has("tap-to-play")) document.addEventListener("click", play, { once: true });
 document.getElementById("pause").addEventListener("click", () => video.pause());
 document.getElementById("fullscreen").addEventListener("click", () => {
   video.requestFullscreen()

@@ -4,6 +4,7 @@ and that the screen shows."""
 from __future__ import annotations
 
 import io
+import shlex
 import time
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from servo_embedder_tests.errors import ScenarioTimeout
 from servo_embedder_tests.oracles import wait_until
 from servo_embedder_tests.pages import PageServer
 from servo_embedder_tests.platform import OhosDevice
+from servo_embedder_tests.recording import ScreenRecorder
 from servo_embedder_tests.touch import tap_element, webview_origin
 
 
@@ -32,11 +34,16 @@ class VideoPage:
         return self.platform if isinstance(self.platform, OhosDevice) else None
 
     def open(
-        self, video: video_frames.Video = video_frames.VIDEO, loop: bool = False, until: str = "loadedmetadata"
+        self,
+        video: video_frames.Video = video_frames.VIDEO,
+        loop: bool = False,
+        muted: bool = False,
+        until: str = "loadedmetadata",
     ) -> VideoPage:
         """Loads the page with `video` and waits for its event `until`; by default only for its metadata, as `preload`
-        is a hint a browser may ignore."""
-        self.driver.get(self.pages.url(f"media/video.html?src={video.name}" + ("&loop" if loop else "")))
+        is a hint a browser may ignore. `muted` gives the video the `muted` attribute."""
+        query = f"src={video.name}" + ("&loop" if loop else "") + ("&muted" if muted else "")
+        self.driver.get(self.pages.url(f"media/video.html?{query}"))
         self.wait_for_event(until, timeout=30)
         return self
 
@@ -156,3 +163,28 @@ class VideoPage:
         while shown != expected and time.monotonic() < deadline:
             shown = self.screen_frame(name)
         return shown
+
+
+def arkweb_av_offsets(
+    device: OhosDevice, pages: PageServer, viewer: str, ability: str, dpr: float, dest: Path
+) -> list[tuple[int, float]]:
+    """`video_frames.av_offsets` of the video with sound played by ArkWeb in the app `viewer`, as a reference for what
+    the recorder itself adds. ArkWeb's DevTools need root on HarmonyOS, so the page starts playing on a tap and the
+    video's box comes from the page's layout: at the top, 90 % of the width, `dpr` as servoshell's."""
+    url = pages.url(f"media/video.html?src={video_frames.SOUND.name}&tap-to-play")
+    since = len(pages.requests)
+    device.shell(f"aa force-stop {shlex.quote(viewer)}")
+    device.shell(shlex.join(["aa", "start", "-a", ability, "-b", viewer, "-U", url]))
+    try:
+        wait_until(lambda: f"/media/{video_frames.SOUND.name}" in pages.requests[since:], message="ArkWeb to load")
+        web = wait_until(lambda: device.dump_layout().find_all(type="Web"), message="ArkWeb's web view")
+        left, top, right, _ = max(web, key=lambda node: node.bounds[2] - node.bounds[0]).bounds
+        width = right - left
+        box = (left + 0.05 * width, top + 8 * dpr, left + 0.95 * width, top + 8 * dpr + 0.9 * width * 9 / 16)
+        with ScreenRecorder(device).record(dest):
+            device.tap(round((box[0] + box[2]) / 2), round((box[1] + box[3]) / 2))
+            # Without DevTools nothing tells how far ArkWeb played.
+            time.sleep(8)
+        return video_frames.av_offsets(dest, box, device.screen_size()[0])
+    finally:
+        device.shell(f"aa force-stop {shlex.quote(viewer)}")
