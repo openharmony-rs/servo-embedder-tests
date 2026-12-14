@@ -1,0 +1,197 @@
+"""Video playback with the platform's media backend: that playback starts, keeps time, seeks, pauses, ends and loops,
+and that its frames reach the screen.
+
+The test video (`pages/media/frames.mp4`, made by `scripts/make_frame_video.py`) shows its frame index as black and
+white cells, so each test can tell which frame the page draws (`page_frame`, through a canvas) and which one the screen
+shows (`screen_frame`, from a screenshot: of the display on devices, of servoshell's rendering on desktop). WPT covers
+the media element's API; these tests cover what only a running embedder shows.
+"""
+
+import json
+import time
+
+import pytest
+
+from servo_embedder_tests.oracles import wait_until
+from servo_embedder_tests.recording import ScreenRecorder
+from servo_embedder_tests.video_frames import FPS, FRAMES, frame_at, playback_metrics, recorded_frames
+
+from .video_page import VideoPage
+
+# How far, in frames, the frame drawn may be from the one `currentTime` names, which media backends update less often.
+TIME_TOLERANCE = FPS // 2
+# How long to watch a paused video for frames that shouldn't come, and to leave the app in the background.
+HOLD_SECONDS = 1.5
+# The longest the drawn frame may stay the same while playing; servoshell shows 61 to 65 ms with the page's sampling.
+MAX_STALL_MS = 200
+# How close to the end and the start, in frames, the sampled frames must come when the video loops.
+WRAP_SLACK = 5
+# Smooth enough, in a screen recording: frames of the video the screen never showed, and the longest any frame stayed.
+# Recordings of servoshell on a HarmonyOS phone show holds of 33 to 51 ms and no dropped frames.
+MAX_DROPPED = 0.05
+MAX_HOLD_MS = 100
+
+
+@pytest.fixture
+def servo(request, shared_servo):
+    return shared_servo.reuse(request.node)
+
+
+@pytest.fixture
+def video(servo, pages, artifacts):
+    return VideoPage(servo, pages, artifacts)
+
+
+def test_shows_the_first_frame_before_playing(video):
+    video.open(until="loadeddata")
+    assert video.page_frame() == 0
+    assert video.wait_for_screen_frame(0, "loaded") == 0
+
+
+def test_plays(video):
+    video.open().play()
+    state = video.wait_for_time(1.0)
+    frame, current_time = video.js("[media.readFrame(), media.video.currentTime]")
+    assert not state["paused"]
+    assert frame is not None, "the page draws no frame of the video while it plays"
+    assert abs(frame - frame_at(current_time)) <= TIME_TOLERANCE, f"frame {frame} drawn at {current_time:.3f} s"
+
+
+def test_plays_at_normal_speed(video, artifacts):
+    video.open().play()
+    start = video.wait_for_time(0.5)["currentTime"]
+    video.js("media.startSampling()")
+    video.wait_for_time(start + 3)
+    samples = video.js("media.stopSampling()")
+    (artifacts / "samples.json").write_text(json.dumps(samples), encoding="utf-8")
+    assert len(samples) >= FPS, f"only {len(samples)} animation frames in 3 s"
+    frames = [(t, frame) for t, frame, _ in samples if frame is not None]
+    assert len(frames) >= 0.9 * len(samples), f"{len(samples) - len(frames)} of {len(samples)} samples read no frame"
+    backwards = [(a, b) for (_, a), (_, b) in zip(frames, frames[1:], strict=False) if b < a]
+    assert not backwards, f"the drawn frame went back: {backwards[:5]}"
+    changes = [t for (t, a), (_, b) in zip(frames, frames[1:], strict=False) if b != a]
+    stall = max((b - a for a, b in zip(changes, changes[1:], strict=False)), default=float("inf"))
+    assert stall <= MAX_STALL_MS, f"the drawn frame stayed the same for {stall:.0f} ms"
+    (first_time, first), (last_time, last) = frames[0], frames[-1]
+    rate = (last - first) / ((last_time - first_time) / 1000)
+    assert 0.85 * FPS <= rate <= 1.15 * FPS, f"{rate:.1f} frames per second instead of {FPS}"
+
+
+def test_frames_reach_the_screen(video):
+    video.open().play()
+    video.wait_for_time(0.5)
+    first = video.screen_frame("first")
+    video.wait_for_time(video.state()["currentTime"] + 1)
+    second = video.screen_frame("second")
+    assert first is not None, "the first screenshot shows no frame of the video"
+    assert second is not None, "the second screenshot shows no frame of the video"
+    assert second - first >= FPS // 2, f"the screen went from frame {first} to {second} in over a second"
+
+
+@pytest.mark.parametrize("seconds", [3.0, 4.5], ids=["keyframe", "between-keyframes"])
+def test_seek_shows_the_frame(video, seconds):
+    video.open().seek(seconds)
+    expected = frame_at(seconds)
+    assert video.page_frame() == expected
+    shown = video.wait_for_screen_frame(expected, "seeked")
+    assert shown == expected, f"the screen shows frame {shown}, not {expected}"
+
+
+def test_pause_holds_the_frame(video):
+    video.open().play()
+    video.wait_for_time(1.0)
+    video.pause()
+    paused_at = video.state()["currentTime"]
+    page = video.page_frame()
+    screen = video.wait_for_screen_frame(page, "paused") if page is not None else None
+    time.sleep(HOLD_SECONDS)
+    state = video.state()
+    assert state["paused"] and state["currentTime"] == paused_at
+    assert page is not None, "the page draws no frame of the paused video"
+    assert screen == page, f"the screen shows frame {screen}, the page draws {page}"
+    assert video.page_frame() == page
+    assert video.screen_frame("paused-later") == page
+
+
+def test_paused_time_matches_the_frame(video):
+    video.open().play()
+    video.wait_for_time(1.0)
+    video.pause()
+    frame, current_time = video.js("[media.readFrame(), media.video.currentTime]")
+    assert frame is not None and abs(frame - frame_at(current_time)) <= 1, (
+        f"frame {frame} shown at {current_time:.3f} s"
+    )
+
+
+def test_ends_on_the_last_frame(video):
+    video.open().seek(9.0)
+    video.play()
+    video.wait_for_event("ended", timeout=10)
+    page, screen = video.page_frame(), video.wait_for_screen_frame(FRAMES - 1, "ended")
+    state = video.state()
+    assert (page, screen) == (FRAMES - 1, FRAMES - 1), f"the page draws frame {page}, the screen shows {screen}"
+    assert state["ended"] and state["paused"], json.dumps({"state": state, "events": video.events()})
+
+
+def test_loops(video):
+    video.open(loop=True).seek(9.0)
+    video.js("media.startSampling()")
+    video.play()
+
+    def wrapped():
+        frames = [frame for _, frame, _ in video.js("media.samples") if frame is not None]
+        return any(a >= FRAMES - 1 - WRAP_SLACK and b <= WRAP_SLACK for a, b in zip(frames, frames[1:], strict=False))
+
+    wait_until(wrapped, timeout=8, message="the drawn frame to go from the end back to the start")
+    video.wait_for_time(0.5)
+    video.js("media.stopSampling()")
+    assert "ended" not in video.events()
+    assert not video.state()["paused"]
+    frame = video.screen_frame("looped")
+    assert frame is not None and frame < 3 * FPS, f"the screen shows frame {frame} after looping"
+
+
+@pytest.mark.platform("ohos")
+def test_plays_after_the_app_returns_from_the_background(video, servo, device, artifacts):
+    video.open().play()
+    left_at = video.wait_for_time(1.0)["currentTime"]
+    app = servo.app
+    device.key("Home")
+    wait_until(lambda: not device.has_focus(app.pid), message="servoshell to go to the background")
+    time.sleep(HOLD_SECONDS)
+    device.shell(f"aa start -a {app.ability} -b {app.bundle}")
+    wait_until(lambda: device.has_focus(app.pid), message="servoshell to come back")
+    state = video.state()
+    (artifacts / "state-on-return.json").write_text(json.dumps(state), encoding="utf-8")
+    assert state["currentTime"] >= left_at, f"playback went back from {left_at:.3f} s to {state['currentTime']:.3f} s"
+    if state["paused"]:
+        video.play()
+    video.wait_for_time(video.state()["currentTime"] + 0.5)
+    first = video.screen_frame("back-first")
+    video.wait_for_time(video.state()["currentTime"] + 1)
+    second = video.screen_frame("back-second")
+    assert first is not None and second is not None, f"screenshots show frames {first} and {second}"
+    assert first >= frame_at(left_at), f"the screen shows frame {first}, before frame {frame_at(left_at)} it had left"
+    assert second - first >= FPS // 2, f"the screen went from frame {first} to {second} in over a second"
+
+
+@pytest.mark.platform("ohos")
+def test_plays_smoothly_on_screen(video, device, artifacts):
+    recorder = ScreenRecorder(device)
+    if not recorder.available():
+        pytest.skip("needs the HarmonyOS screen recorder")
+    video.open()
+    recording = artifacts / "recording.mp4"
+    with recorder.record(recording):
+        video.play()
+        box = video.screen_box()
+        stopped_at = video.wait_for_time(4.0)["currentTime"]
+    frames = recorded_frames(recording, box, device.screen_size()[0])
+    metrics = playback_metrics(frames)
+    (artifacts / "recording.json").write_text(json.dumps({"metrics": metrics, "frames": frames}), encoding="utf-8")
+    assert metrics["expected"] >= 2 * FPS, f"the recording shows no playback: {metrics}"
+    assert metrics["last"] >= frame_at(stopped_at) - FPS // 2, f"the screen stopped short of {stopped_at} s: {metrics}"
+    assert 0.85 * FPS <= metrics["rate"] <= 1.15 * FPS, metrics
+    assert metrics["backwards"] == 0, metrics
+    assert metrics["dropped"] <= MAX_DROPPED * metrics["expected"], metrics
+    assert metrics["longest_hold_ms"] <= MAX_HOLD_MS, metrics

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Video playback scenarios (`media/`): playback, speed, seeking, pausing, the end, looping and returning from the
+  background, read from the frames the page draws and the screen shows; on HarmonyOS also from a screen recording.
+- The fixture server answers byte-range requests.
+
 ## 0.3.0
 
 - The report compares old, new and reference renderings side by side, with a verdict per page from the reference.
