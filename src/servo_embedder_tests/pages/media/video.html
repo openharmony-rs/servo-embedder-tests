@@ -7,14 +7,16 @@
 <style>
   html, body { margin: 0; background: #222; color: #eee; font: 16px sans-serif; }
   video { display: block; width: 90vw; height: calc(90vw * 9 / 16); margin: 8px auto 0; background: #000; }
-  #controls { display: flex; justify-content: center; gap: 16px; margin-top: 16px; }
-  button { font-size: 24px; padding: 16px 32px; }
+  #controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; margin-top: 16px; }
+  button { font-size: 22px; padding: 14px 22px; }
   #status { text-align: center; }
 </style>
 </head>
 <body>
 <video id="video" preload="auto" muted playsinline></video>
-<div id="controls"><button id="play">Play</button><button id="pause">Pause</button></div>
+<div id="controls">
+  <button id="play">Play</button><button id="pause">Pause</button><button id="fullscreen">Full screen</button>
+</div>
 <p id="status">loading</p>
 <script src="/report.js"></script>
 <script>
@@ -93,6 +95,17 @@ function play() {
 }
 document.getElementById("play").addEventListener("click", play);
 document.getElementById("pause").addEventListener("click", () => video.pause());
+document.getElementById("fullscreen").addEventListener("click", () => {
+  video.requestFullscreen()
+    .catch(error => log.push({ name: "fullscreen-rejected", t: performance.now(), message: String(error) }));
+});
+for (const name of ["fullscreenchange", "fullscreenerror"]) {
+  document.addEventListener(name, () => {
+    log.push({ name, t: performance.now(), fullscreen: document.fullscreenElement === video,
+      currentTime: video.currentTime, paused: video.paused });
+    status.textContent = name;
+  });
+}
 
 window.media = {
   video, log, samples, readFrame, play,
@@ -111,7 +124,12 @@ window.media = {
     return { currentTime: video.currentTime, paused: video.paused, ended: video.ended, seeking: video.seeking,
       readyState: video.readyState, networkState: video.networkState, error: video.error && video.error.code,
       duration: video.duration, videoWidth: video.videoWidth, videoHeight: video.videoHeight,
-      hidden: document.hidden };
+      hidden: document.hidden, fullscreen: document.fullscreenElement === video };
+  },
+  // The video element's box and the viewport, in CSS pixels.
+  layout() {
+    const r = video.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, innerWidth, innerHeight };
   },
   // The box the video's picture fills in CSS pixels, `object-fit: contain` in its element, with what turns it into
   // screenshot pixels.

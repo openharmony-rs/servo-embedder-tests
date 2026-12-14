@@ -73,15 +73,32 @@ class VideoPage:
         except ScenarioTimeout as error:
             raise ScenarioTimeout(f"{error}; events: {self.events()}; state: {self.state()}") from None
 
-    def play(self) -> dict:
-        """Starts playback with the page's Play button, tapped through the OS on devices, and waits for `playing`."""
-        since = self.event_count()
-        button = self.driver.find_element(By.ID, "play")
+    def press(self, button_id: str) -> None:
+        """Presses one of the page's buttons, tapped through the OS on devices, which counts as user activation."""
+        button = self.driver.find_element(By.ID, button_id)
         if self.device is not None:
             tap_element(self.device, self.driver, button, self.origin())
         else:
             button.click()
+
+    def play(self) -> dict:
+        """Starts playback with the page's Play button and waits for `playing`."""
+        since = self.event_count()
+        self.press("play")
         return self.wait_for_event("playing", since=since)
+
+    def enter_fullscreen(self) -> dict:
+        """Makes the video fullscreen with the page's button and waits for `fullscreenchange`."""
+        since = self.event_count()
+        self.press("fullscreen")
+        self._origin = None
+        return self.wait_for_event("fullscreenchange", since=since)
+
+    def exit_fullscreen(self) -> dict:
+        since = self.event_count()
+        self.js("document.exitFullscreen()")
+        self._origin = None
+        return self.wait_for_event("fullscreenchange", since=since)
 
     def pause(self) -> dict:
         since = self.event_count()
@@ -97,9 +114,10 @@ class VideoPage:
         """The frame the page draws from the video into a canvas."""
         return self.js("media.readFrame()")
 
-    def origin(self) -> tuple[int, int]:
+    def origin(self, refresh: bool = False) -> tuple[int, int]:
+        """The web view's top left corner on the screen, which moves when servoshell shows or hides its toolbar."""
         assert self.device is not None
-        if self._origin is None:
+        if self._origin is None or refresh:
             self._origin = webview_origin(self.device)
         return self._origin
 
