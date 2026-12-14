@@ -1,0 +1,139 @@
+"""Frame-coded test videos: each frame shows its own index as black and white cells.
+
+A screenshot, a screen recording or a canvas in the page then tells which frame of the video is on screen. The cells
+fill the top of the frame, `COLUMNS` x `ROWS` of them, read left to right and top to bottom: `INDEX_BITS` bits of the
+index, most significant first, then four check bits, so that a frame caught while scaling, compressed into grey or
+not drawn at all reads as no frame rather than as a wrong one. `pages/media/video.html` reads them the same way.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+FPS = 30
+FRAMES = 300
+WIDTH, HEIGHT = 640, 360
+COLUMNS, ROWS = 8, 2
+CELL = WIDTH // COLUMNS
+INDEX_BITS = COLUMNS * ROWS - 4
+# A cell darker than DARK reads as 0, lighter than LIGHT as 1; one in between makes the frame unreadable.
+DARK, LIGHT = 80, 176
+
+Box = tuple[float, float, float, float]
+
+
+def check_bits(index: int) -> int:
+    """Changes with any one wrong cell, and is not 0 for the all-black frame nor 15 for the all-white one."""
+    return (sum((index >> shift) & 0xF for shift in range(0, INDEX_BITS, 4)) + 5) & 0xF
+
+
+def cells(index: int) -> list[int]:
+    """The cells of frame `index`, 1 for white."""
+    value = index << 4 | check_bits(index)
+    return [value >> (COLUMNS * ROWS - 1 - bit) & 1 for bit in range(COLUMNS * ROWS)]
+
+
+def index_of(bits: list[int]) -> int | None:
+    value = 0
+    for bit in bits:
+        value = value << 1 | bit
+    index = value >> 4
+    return index if check_bits(index) == value & 0xF else None
+
+
+def frame_at(seconds: float) -> int:
+    """The frame shown at `seconds` into the video."""
+    return min(int(seconds * FPS + 1e-6), FRAMES - 1)
+
+
+def read(image: Image.Image | Path | np.ndarray, box: Box) -> int | None:
+    """The index of the frame shown in `box`, the video's content box in `image` as (left, top, right, bottom)
+    pixels, or None if the cells there hold no valid code or lie outside the image. Only the middle of each cell
+    counts, so the box may be off by a quarter of a cell. An array is an RGB image."""
+    if isinstance(image, Path):
+        image = Image.open(image)
+    rgb = image if isinstance(image, np.ndarray) else np.asarray(image.convert("RGB"))
+    height, width = rgb.shape[:2]
+    left, top, right, bottom = box
+    cell_width = (right - left) / COLUMNS
+    cell_height = (bottom - top) * CELL / HEIGHT
+    bits = []
+    for row in range(ROWS):
+        for column in range(COLUMNS):
+            y0, y1 = round(top + (row + 0.25) * cell_height), round(top + (row + 0.75) * cell_height)
+            x0, x1 = round(left + (column + 0.25) * cell_width), round(left + (column + 0.75) * cell_width)
+            if not (0 <= y0 < y1 <= height and 0 <= x0 < x1 <= width):
+                return None
+            red, green, blue = rgb[y0:y1, x0:x1, :3].reshape(-1, 3).mean(axis=0, dtype=np.float64)
+            # The weights and arithmetic of the page's decoder.
+            mean = 0.299 * red + 0.587 * green + 0.114 * blue
+            if mean < DARK:
+                bits.append(0)
+            elif mean > LIGHT:
+                bits.append(1)
+            else:
+                return None
+    return index_of(bits)
+
+
+def recorded_frames(recording: Path, box: Box, screen_width: float) -> list[tuple[float, int | None]]:
+    """(milliseconds into the recording, frame index or None) of each frame of a screen recording, read in `box`,
+    screen pixels of a screen `screen_width` pixels wide, which recorders often scale down."""
+    import cv2
+
+    capture = cv2.VideoCapture(str(recording))
+    frames = []
+    try:
+        while True:
+            ok, image = capture.read()
+            if not ok:
+                break
+            scale = image.shape[1] / screen_width
+            scaled = (box[0] * scale, box[1] * scale, box[2] * scale, box[3] * scale)
+            frames.append((capture.get(cv2.CAP_PROP_POS_MSEC), read(image[:, :, ::-1], scaled)))
+    finally:
+        capture.release()
+    return frames
+
+
+def playback_metrics(shown: list[tuple[float, int | None]]) -> dict[str, float | int]:
+    """How smoothly the frames of a screen recording, (milliseconds, frame index or None) as `recorded_frames` gives
+    them, played the video: from the first frame that the next one follows to the last one that follows another.
+
+    `dropped`: frames between the first and the last that the screen never showed. `longest_hold_ms`: the longest any
+    frame after the first, which may have waited for playback to start, stayed on screen; `1000 / FPS` when smooth.
+    `rate`: frames per second from the second frame to the last. `backwards`: changes to an earlier frame, up to the
+    end of the recording. `unreadable`: recorded frames after the first frame's that held no valid code, e.g. a frame
+    drawn half. A playback that freezes shows as a `last` frame short of where it should be."""
+    runs: list[list[float]] = []
+    unreadable_at: list[float] = []
+    for time, index in shown:
+        if index is None:
+            unreadable_at.append(time)
+        elif not runs or runs[-1][0] != index:
+            runs.append([index, time])
+    starts = [i for i in range(len(runs) - 1) if runs[i + 1][0] > runs[i][0]]
+    if not starts:
+        return {"shown": len(runs), "expected": 0, "dropped": 0, "longest_hold_ms": 0, "backwards": 0, "unreadable": 0}
+    first, last = starts[0], starts[-1] + 1
+    playing = runs[first : last + 1]
+    holds = [b[1] - a[1] for a, b in zip(playing[1:], playing[2:], strict=False)]
+    expected = int(playing[-1][0] - playing[0][0]) + 1
+    shown = len({index for index, _ in playing})
+    started, ended = playing[1][1], playing[-1][1]
+    after = runs[first:]
+    return {
+        "first": int(playing[0][0]),
+        "last": int(playing[-1][0]),
+        "shown": shown,
+        "expected": expected,
+        "dropped": expected - shown,
+        "longest_hold_ms": round(max(holds, default=0), 1),
+        "rate": round((playing[-1][0] - playing[1][0]) * 1000 / (ended - started), 2) if ended > started else 0,
+        "backwards": sum(b[0] < a[0] for a, b in zip(after, after[1:], strict=False)),
+        "unreadable": sum(started <= t <= ended for t in unreadable_at),
+        "duration_ms": round(ended - started, 1),
+    }

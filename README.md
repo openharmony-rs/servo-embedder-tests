@@ -30,6 +30,13 @@ exit_code = servo_embedder_tests.run_tests(["--hdc-target", "<serial>", "--expec
 
 `run` takes any pytest option. See `--help` for all options.
 
+The `media/` scenarios play `pages/media/frames.mp4`, whose frames show their own index as black and white cells,
+and check which frame the page draws (through a canvas) and which one the screen shows: that playback starts and
+keeps time, seeks, pauses, ends and loops, and on devices that it plays on after the app comes back from the
+background. On HarmonyOS, `test_plays_smoothly_on_screen` also records the screen with the system screen recorder,
+counts the frames the screen skipped or held, and deletes the recording from the gallery. WPT covers the media
+element's API; these cover what reaches the screen. `uv run scripts/make_frame_video.py` makes the video.
+
 The IME scenarios need the test IME from ohos-ime, built as a feature module of servoshell's bundle
 (signed with servoshell's profile) or standalone: `run --test-ime org.servo.servo`.
 
@@ -323,6 +330,10 @@ Markers: `network`, `platform("ohos")`, `servo_prefs(name=value)`, `servo_args("
 
 `servo_embedder_tests.touch` turns a WebDriver element into a screen point and taps it through the OS. Use
 it when the test is about the platform path: WebDriver clicks enter Servo below ArkUI.
+
+`servo_embedder_tests.video_frames` reads which frame of a frame-coded video a screenshot or screen recording shows,
+and `servo_embedder_tests.recording.ScreenRecorder` records the screen on HarmonyOS. The fixture server answers
+requests for one byte range, as media elements make them to seek.
 
 `servo_embedder_tests.webview_app.WebViewApp` drives an app through `uitest` and `uinput`:
 `capture(name, screen, expect)` waits for a page (`Screen(url=…, tab=…, texts=…)`) to settle and keeps its screenshot
