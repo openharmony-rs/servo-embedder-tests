@@ -11,6 +11,7 @@ import json
 import time
 
 import pytest
+from selenium.common.exceptions import JavascriptException
 
 from servo_embedder_tests.oracles import wait_until
 from servo_embedder_tests.recording import ScreenRecorder
@@ -237,3 +238,64 @@ def test_memory_stays_flat_while_playing(video, servo, artifacts, size):
     slope = sum((t - mean_t) * (mb - mean_mb) for t, mb in points) / sum((t - mean_t) ** 2 for t, _ in points)
     growth = f"{slope:.2f} MB/s, {points[0][1]:.0f} → {points[-1][1]:.0f} MB"
     assert slope <= MAX_GROWTH_MB_PER_S, f"servoshell's memory grows while the video plays: {growth}"
+
+
+def _covers_viewport(layout: dict) -> bool:
+    edges = (
+        layout["left"],
+        layout["top"],
+        layout["right"] - layout["innerWidth"],
+        layout["bottom"] - layout["innerHeight"],
+    )
+    return all(abs(edge) <= 1 for edge in edges)
+
+
+def _screen_advances(video: VideoPage, name: str) -> None:
+    first = video.screen_frame(f"{name}-first")
+    video.wait_for_time(video.state()["currentTime"] + 1)
+    second = video.screen_frame(f"{name}-second")
+    assert first is not None and second is not None, f"screenshots show frames {first} and {second}"
+    assert second - first >= FPS // 2, f"the screen went from frame {first} to {second} in over a second"
+
+
+def test_fullscreen_fills_the_display(video, artifacts):
+    video.open().play()
+    entered = video.enter_fullscreen()
+    assert entered["fullscreen"], f"fullscreenchange, but the video isn't fullscreen: {entered}"
+    layout = video.js("media.layout()")
+    assert _covers_viewport(layout), f"the fullscreen video doesn't cover the viewport: {layout}"
+    _screen_advances(video, "fullscreen")
+    if video.device is not None:
+        webview = video.device.dump_layout(artifacts / "fullscreen-layout.json").webview()
+        width, height = video.device.screen_size()
+        bounds = webview.bounds if webview else None
+        assert bounds == (0, 0, width, height), f"the web view covers {bounds} of the {width}x{height} display"
+
+
+def test_leaving_fullscreen_restores_the_page(video):
+    video.open().play()
+    before = video.js("media.layout()")
+    origin = video.origin() if video.device is not None else None
+    video.enter_fullscreen()
+    left = video.exit_fullscreen()
+    assert not left["fullscreen"], f"still fullscreen after exitFullscreen: {left}"
+    assert video.js("media.layout()") == before
+    if origin is not None:
+        assert video.origin(refresh=True) == origin, "the web view didn't go back to where it was"
+    _screen_advances(video, "after-fullscreen")
+
+
+@pytest.mark.platform("ohos")
+def test_back_leaves_fullscreen(video, servo, device):
+    video.open().play()
+    url = video.driver.current_url
+    video.enter_fullscreen()
+    since = video.event_count()
+    device.key("Back")
+    try:
+        left = video.wait_for_event("fullscreenchange", since=since, timeout=5)
+    except JavascriptException:
+        pytest.fail(f"Back left the page for {video.driver.current_url} instead of leaving fullscreen")
+    assert not left["fullscreen"], f"still fullscreen after Back: {left}"
+    assert device.has_focus(servo.app.pid), "Back closed servoshell instead of leaving fullscreen"
+    assert video.driver.current_url == url, "Back left the page instead of leaving fullscreen"
