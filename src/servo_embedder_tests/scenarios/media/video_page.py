@@ -31,10 +31,12 @@ class VideoPage:
     def device(self) -> OhosDevice | None:
         return self.platform if isinstance(self.platform, OhosDevice) else None
 
-    def open(self, loop: bool = False, until: str = "loadedmetadata") -> VideoPage:
-        """Loads the page and waits for the video's event `until`; by default only its metadata, as `preload` is a hint
-        a browser may ignore."""
-        self.driver.get(self.pages.url("media/video.html" + ("?loop" if loop else "")))
+    def open(
+        self, video: video_frames.Video = video_frames.VIDEO, loop: bool = False, until: str = "loadedmetadata"
+    ) -> VideoPage:
+        """Loads the page with `video` and waits for its event `until`; by default only for its metadata, as `preload`
+        is a hint a browser may ignore."""
+        self.driver.get(self.pages.url(f"media/video.html?src={video.name}" + ("&loop" if loop else "")))
         self.wait_for_event(until, timeout=30)
         return self
 

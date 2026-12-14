@@ -4,17 +4,17 @@ from PIL import Image, ImageDraw
 from servo_embedder_tests import video_frames as vf
 
 
-def _frame(index, scale=1.0, offset=(0, 0), canvas=(800, 600), grey=None):
-    """A screenshot-like image with the code of `index` drawn into a box at `offset`, `scale` times the video size."""
+def _frame(index, scale=1.0, offset=(0, 0), canvas=(800, 600), grey=None, size=(640, 360)):
+    """A screenshot-like image with the code of `index` drawn into a box at `offset`, `scale` times `size`."""
     image = Image.new("RGB", canvas, (40, 40, 40))
     draw = ImageDraw.Draw(image)
-    cell = vf.CELL * scale
+    cell_width, cell_height = size[0] * scale / vf.COLUMNS, size[1] * scale * vf.CELL_HEIGHT
     for bit, value in enumerate(vf.cells(index)):
-        x = offset[0] + bit % vf.COLUMNS * cell
-        y = offset[1] + bit // vf.COLUMNS * cell
+        x = offset[0] + bit % vf.COLUMNS * cell_width
+        y = offset[1] + bit // vf.COLUMNS * cell_height
         colour = grey if grey is not None else (255 if value else 0)
-        draw.rectangle((x, y, x + cell - 1, y + cell - 1), fill=(colour, colour, colour))
-    box = (offset[0], offset[1], offset[0] + vf.WIDTH * scale, offset[1] + vf.HEIGHT * scale)
+        draw.rectangle((x, y, x + cell_width - 1, y + cell_height - 1), fill=(colour, colour, colour))
+    box = (offset[0], offset[1], offset[0] + size[0] * scale, offset[1] + size[1] * scale)
     return image, box
 
 
@@ -26,7 +26,7 @@ def test_reads_its_index(index):
 
 def test_reads_a_scaled_and_shifted_frame_from_a_box_off_by_a_little():
     image, (left, top, right, bottom) = _frame(201, scale=1.15, offset=(31, 57))
-    nudge = vf.CELL * 1.15 * 0.2
+    nudge = 640 / vf.COLUMNS * 1.15 * 0.2
     assert vf.read(image, (left + nudge, top - nudge, right + nudge, bottom - nudge)) == 201
 
 
@@ -43,6 +43,12 @@ def test_black_white_and_grey_are_no_frame():
     for grey in (0, 255, 128):
         image, box = _frame(5, grey=grey)
         assert vf.read(image, box) is None
+
+
+@pytest.mark.parametrize("size", [(360, 640), (350, 198), (1920, 1080)])
+def test_reads_other_sizes(size):
+    image, box = _frame(99, scale=0.5, canvas=(1000, 600), size=size)
+    assert vf.read(image, box) == 99
 
 
 def test_frame_at():
