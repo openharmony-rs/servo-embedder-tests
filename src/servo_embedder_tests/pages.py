@@ -19,6 +19,12 @@ from typing import cast
 REPORT_PATH = "/__report"
 
 
+def _position(digits: str, size: int) -> int:
+    """A byte position of a range header, at most `size`; Python refuses to convert very long numbers."""
+    digits = digits.lstrip("0") or "0"
+    return min(int(digits), size) if len(digits) <= len(str(size)) else size
+
+
 class _Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -48,7 +54,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             body = self.scenario_server.inject(path, body)
         if content_type.startswith("text/") or content_type in ("application/javascript", "application/json"):
             content_type += "; charset=utf-8"
-        self._send(200, body, content_type)
+        self._send_range(body, content_type)
 
     def do_POST(self) -> None:  # noqa: N802
         path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
@@ -66,11 +72,31 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.scenario_server.condition.notify_all()
         self._send(204, b"", "text/plain")
 
-    def _send(self, status: int, body: bytes, content_type: str) -> None:
+    def _send_range(self, body: bytes, content_type: str) -> None:
+        """Answers a request for one byte range with that range, as media elements expect for seeking."""
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip(), re.IGNORECASE)
+        if m is None or (not m[1] and not m[2]):
+            self._send(200, body, content_type, {"Accept-Ranges": "bytes"})
+            return
+        size = len(body)
+        first, last = _position(m[1], size), _position(m[2], size)
+        if m[1]:
+            start, end = first, min(last, size - 1) if m[2] else size - 1
+        else:
+            start, end = max(size - last, 0), size - 1
+        if start >= size or start > end:
+            self._send(416, b"", content_type, {"Content-Range": f"bytes */{size}"})
+            return
+        headers = {"Accept-Ranges": "bytes", "Content-Range": f"bytes {start}-{end}/{size}"}
+        self._send(206, body[start : end + 1], content_type, headers)
+
+    def _send(self, status: int, body: bytes, content_type: str, headers: dict[str, str] | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
