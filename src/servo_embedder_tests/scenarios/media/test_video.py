@@ -26,6 +26,11 @@ HOLD_SECONDS = 1.5
 MAX_STALL_MS = 200
 # How close to the end and the start, in frames, the sampled frames must come when the video loops.
 WRAP_SLACK = 5
+# How long to watch servoshell's memory while the video loops, the part of it to leave out as warm-up, and how fast
+# the memory may grow over the rest: a frame of 640x360 kept per second is 0.9 MB/s.
+MEMORY_SECONDS = 30
+MEMORY_WARMUP_SECONDS = 5
+MAX_GROWTH_MB_PER_S = 1.0
 # Smooth enough, in a screen recording: frames of the video the screen never showed, and the longest any frame stayed.
 # Recordings of servoshell on a HarmonyOS phone show holds of 33 to 51 ms and no dropped frames.
 MAX_DROPPED = 0.05
@@ -209,3 +214,26 @@ def test_plays_smoothly_on_screen(video, device, artifacts, size):
     assert metrics["backwards"] == 0, metrics
     assert metrics["dropped"] <= MAX_DROPPED * metrics["expected"], metrics
     assert metrics["longest_hold_ms"] <= MAX_HOLD_MS, metrics
+
+
+@pytest.mark.parametrize("size", [VIDEO, SIZES[-1]], ids=str)
+def test_memory_stays_flat_while_playing(video, servo, artifacts, size):
+    if servo.app.resident_size() is None:
+        pytest.skip("can't read servoshell's resident memory here")
+    video.open(size, loop=True).play()
+    readings = []
+    start = time.monotonic()
+    while (elapsed := time.monotonic() - start) < MEMORY_SECONDS:
+        resident = servo.app.resident_size()
+        readings.append((round(elapsed, 2), resident and resident / 2**20, video.page_frame()))
+        time.sleep(1)
+    (artifacts / "memory.json").write_text(json.dumps(readings), encoding="utf-8")
+    frames = [frame for _, _, frame in readings]
+    assert sum(frame is not None for frame in frames) >= 0.9 * len(frames), f"the page drew no frame: {frames}"
+    assert len(set(frames) - {None}) >= len(frames) // 2, f"the drawn frame hardly changed: {frames}"
+    points = [(t, mb) for t, mb, _ in readings if t >= MEMORY_WARMUP_SECONDS and mb is not None]
+    mean_t = sum(t for t, _ in points) / len(points)
+    mean_mb = sum(mb for _, mb in points) / len(points)
+    slope = sum((t - mean_t) * (mb - mean_mb) for t, mb in points) / sum((t - mean_t) ** 2 for t, _ in points)
+    growth = f"{slope:.2f} MB/s, {points[0][1]:.0f} → {points[-1][1]:.0f} MB"
+    assert slope <= MAX_GROWTH_MB_PER_S, f"servoshell's memory grows while the video plays: {growth}"
