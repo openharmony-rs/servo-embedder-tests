@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shlex
 import subprocess
 import time
@@ -93,6 +94,12 @@ class ServoshellOhos:
         """Whether the app was started and its process is gone, though `stop` wasn't called."""
         return self.pid is not None and self.device.pid_of(self.bundle) != self.pid
 
+    def resident_size(self) -> int | None:
+        """The app process's resident memory in bytes."""
+        if self.pid is None:
+            return None
+        return _vm_rss(self.device.shell(f"grep VmRSS /proc/{self.pid}/status"))
+
 
 class ServoshellDesktop:
     """servoshell as a local binary."""
@@ -140,6 +147,20 @@ class ServoshellDesktop:
     def exited(self) -> bool:
         """Whether servoshell was started and its process is gone, though `stop` wasn't called."""
         return self.process is not None and self.process.poll() is not None
+
+    def resident_size(self) -> int | None:
+        """servoshell's resident memory in bytes, where `/proc` tells it."""
+        if self.process is None:
+            return None
+        try:
+            return _vm_rss(Path(f"/proc/{self.process.pid}/status").read_text())
+        except OSError:
+            return None
+
+
+def _vm_rss(status: str) -> int | None:
+    m = re.search(r"VmRSS:\s+(\d+) kB", status)
+    return int(m.group(1)) * 1024 if m else None
 
 
 Servoshell = ServoshellOhos | ServoshellDesktop
