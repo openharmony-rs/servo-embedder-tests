@@ -18,9 +18,8 @@
 <p id="status">loading</p>
 <script src="/report.js"></script>
 <script>
-// The frame code of servo_embedder_tests/video_frames.py, read from a canvas a quarter of the video's size.
-const COLUMNS = 8, ROWS = 2, CELL = 80, WIDTH = 640, HEIGHT = 360, INDEX_BITS = 12, DARK = 80, LIGHT = 176;
-const SCALE = 4;
+// The frame code of servo_embedder_tests/video_frames.py, read from a small canvas the video is drawn into.
+const COLUMNS = 8, ROWS = 2, CELL_HEIGHT = 2 / 9, INDEX_BITS = 12, DARK = 80, LIGHT = 176;
 const EVENTS = ["loadstart", "durationchange", "loadedmetadata", "loadeddata", "canplay", "canplaythrough", "play",
   "playing", "pause", "seeking", "seeked", "waiting", "stalled", "suspend", "ended", "error", "emptied", "resize"];
 
@@ -31,8 +30,8 @@ video.loop = params.has("loop");
 video.src = params.get("src") || "frames.mp4";
 
 const canvas = document.createElement("canvas");
-canvas.width = WIDTH / SCALE;
-canvas.height = HEIGHT / SCALE;
+canvas.width = 160;
+canvas.height = 90;
 const context = canvas.getContext("2d", { willReadFrequently: true });
 
 function checkBits(index) {
@@ -46,14 +45,14 @@ function readFrame() {
   if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return null;
   context.clearRect(0, 0, canvas.width, canvas.height);
   context.drawImage(video, 0, 0, canvas.width, canvas.height);
-  const cell = CELL / SCALE;
-  const data = context.getImageData(0, 0, canvas.width, ROWS * cell).data;
+  const cellWidth = canvas.width / COLUMNS, cellHeight = canvas.height * CELL_HEIGHT;
+  const data = context.getImageData(0, 0, canvas.width, Math.ceil(ROWS * cellHeight)).data;
   let value = 0;
   for (let row = 0; row < ROWS; row++) {
     for (let column = 0; column < COLUMNS; column++) {
       let sum = 0, count = 0;
-      for (let y = Math.round((row + 0.25) * cell); y < Math.round((row + 0.75) * cell); y++) {
-        for (let x = Math.round((column + 0.25) * cell); x < Math.round((column + 0.75) * cell); x++) {
+      for (let y = Math.round((row + 0.25) * cellHeight); y < Math.round((row + 0.75) * cellHeight); y++) {
+        for (let x = Math.round((column + 0.25) * cellWidth); x < Math.round((column + 0.75) * cellWidth); x++) {
           const i = (y * canvas.width + x) * 4;
           sum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
           count++;
@@ -114,11 +113,20 @@ window.media = {
       duration: video.duration, videoWidth: video.videoWidth, videoHeight: video.videoHeight,
       hidden: document.hidden };
   },
-  // The video's box in CSS pixels, with what turns it into screenshot pixels.
+  // The box the video's picture fills in CSS pixels, `object-fit: contain` in its element, with what turns it into
+  // screenshot pixels.
   geometry() {
     const r = video.getBoundingClientRect();
-    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, dpr: devicePixelRatio,
-      innerWidth, innerHeight };
+    let { left, top, right, bottom } = r;
+    if (video.videoWidth && video.videoHeight) {
+      const scale = Math.min(r.width / video.videoWidth, r.height / video.videoHeight);
+      const width = video.videoWidth * scale, height = video.videoHeight * scale;
+      left = r.left + (r.width - width) / 2;
+      top = r.top + (r.height - height) / 2;
+      right = left + width;
+      bottom = top + height;
+    }
+    return { left, top, right, bottom, dpr: devicePixelRatio, innerWidth, innerHeight };
   },
 };
 </script>

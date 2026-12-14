@@ -1,28 +1,51 @@
 """Frame-coded test videos: each frame shows its own index as black and white cells.
 
 A screenshot, a screen recording or a canvas in the page then tells which frame of the video is on screen. The cells
-fill the top of the frame, `COLUMNS` x `ROWS` of them, read left to right and top to bottom: `INDEX_BITS` bits of the
-index, most significant first, then four check bits, so that a frame caught while scaling, compressed into grey or
-not drawn at all reads as no frame rather than as a wrong one. `pages/media/video.html` reads them the same way.
+fill the top of the frame, `COLUMNS` x `ROWS` of them, each an eighth of its width and `CELL_HEIGHT` of its height, read
+left to right and top to bottom: `INDEX_BITS` bits of the index, most significant first, then four check bits, so that
+a frame caught while scaling, compressed into grey or not drawn at all reads as no frame rather than as a wrong one.
+`pages/media/video.html` reads them the same way.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
 FPS = 30
-FRAMES = 300
-WIDTH, HEIGHT = 640, 360
 COLUMNS, ROWS = 8, 2
-CELL = WIDTH // COLUMNS
+CELL_HEIGHT = 2 / 9
 INDEX_BITS = COLUMNS * ROWS - 4
 # A cell darker than DARK reads as 0, lighter than LIGHT as 1; one in between makes the frame unreadable.
 DARK, LIGHT = 80, 176
 
 Box = tuple[float, float, float, float]
+
+
+@dataclass(frozen=True)
+class Video:
+    """A frame-coded video in `pages/media/`."""
+
+    name: str
+    width: int
+    height: int
+    frames: int
+
+    def __str__(self) -> str:
+        return f"{self.width}x{self.height}"
+
+
+VIDEO = Video("frames.mp4", 640, 360, 10 * FPS)
+# The same at other sizes: heights that are and aren't multiples of 16 and 32, to which decoders may or may not pad
+# their planes; widths that aren't multiples of 16; portrait; HD.
+SIZES = [
+    Video(f"frames-{width}x{height}.mp4", width, height, 6 * FPS)
+    for width, height in ((320, 240), (350, 198), (360, 640), (640, 480), (1280, 720), (1920, 1080))
+]
+FRAMES = VIDEO.frames
 
 
 def check_bits(index: int) -> int:
@@ -44,9 +67,9 @@ def index_of(bits: list[int]) -> int | None:
     return index if check_bits(index) == value & 0xF else None
 
 
-def frame_at(seconds: float) -> int:
-    """The frame shown at `seconds` into the video."""
-    return min(int(seconds * FPS + 1e-6), FRAMES - 1)
+def frame_at(seconds: float, frames: int = FRAMES) -> int:
+    """The frame shown at `seconds` into a video of `frames` frames."""
+    return min(int(seconds * FPS + 1e-6), frames - 1)
 
 
 def read(image: Image.Image | Path | np.ndarray, box: Box) -> int | None:
@@ -59,7 +82,7 @@ def read(image: Image.Image | Path | np.ndarray, box: Box) -> int | None:
     height, width = rgb.shape[:2]
     left, top, right, bottom = box
     cell_width = (right - left) / COLUMNS
-    cell_height = (bottom - top) * CELL / HEIGHT
+    cell_height = (bottom - top) * CELL_HEIGHT
     bits = []
     for row in range(ROWS):
         for column in range(COLUMNS):

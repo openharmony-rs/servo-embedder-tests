@@ -14,7 +14,7 @@ import pytest
 
 from servo_embedder_tests.oracles import wait_until
 from servo_embedder_tests.recording import ScreenRecorder
-from servo_embedder_tests.video_frames import FPS, FRAMES, frame_at, playback_metrics, recorded_frames
+from servo_embedder_tests.video_frames import FPS, FRAMES, SIZES, VIDEO, frame_at, playback_metrics, recorded_frames
 
 from .video_page import VideoPage
 
@@ -85,6 +85,19 @@ def test_frames_reach_the_screen(video):
     second = video.screen_frame("second")
     assert first is not None, "the first screenshot shows no frame of the video"
     assert second is not None, "the second screenshot shows no frame of the video"
+    assert second - first >= FPS // 2, f"the screen went from frame {first} to {second} in over a second"
+
+
+@pytest.mark.parametrize("size", SIZES, ids=str)
+def test_plays_at_size(video, size):
+    video.open(size).play()
+    state = video.wait_for_time(1.0)
+    assert (state["videoWidth"], state["videoHeight"]) == (size.width, size.height), state
+    assert video.page_frame() is not None, "the page draws no frame of the video"
+    first = video.screen_frame("first")
+    video.wait_for_time(video.state()["currentTime"] + 1)
+    second = video.screen_frame("second")
+    assert first is not None and second is not None, f"screenshots show frames {first} and {second}"
     assert second - first >= FPS // 2, f"the screen went from frame {first} to {second} in over a second"
 
 
@@ -176,11 +189,12 @@ def test_plays_after_the_app_returns_from_the_background(video, servo, device, a
 
 
 @pytest.mark.platform("ohos")
-def test_plays_smoothly_on_screen(video, device, artifacts):
+@pytest.mark.parametrize("size", [VIDEO, SIZES[-1]], ids=str)
+def test_plays_smoothly_on_screen(video, device, artifacts, size):
     recorder = ScreenRecorder(device)
     if not recorder.available():
         pytest.skip("needs the HarmonyOS screen recorder")
-    video.open()
+    video.open(size)
     recording = artifacts / "recording.mp4"
     with recorder.record(recording):
         video.play()
