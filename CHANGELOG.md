@@ -1,12 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
-- Video playback scenarios (`media/`): playback, speed, seeking, pausing, the end, looping, sizes, fullscreen, memory
-  and returning from the background, read from the frames the page draws and the screen shows; sound, muting and,
-  on HarmonyOS, sound in sync with the picture, also from a screen recording.
-- The fixture server answers byte-range requests.
+Changes that can need action:
+
+- `run` includes the new `media/` scenarios; servoshell fails some of them today, which then need expectations.
 - New dependency `av` (PyAV), to read the sound of screen recordings.
+
+Other changes:
+
+- Video scenarios: playback, seeking, sizes, fullscreen, memory and sound, also from screen recordings on HarmonyOS.
+- The fixture server answers byte-range requests.
 
 ## 0.3.0
 
