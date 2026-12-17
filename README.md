@@ -45,12 +45,14 @@ The IME scenarios need the test IME from ohos-ime, built as a feature module of 
 (signed with servoshell's profile) or standalone: `run --test-ime org.servo.servo`.
 
 The `webview_apps/` scenarios drive apps that show their pages in the system web view rather than servoshell, and run
-only when named: `run webview_apps/`. They open each tab, drag its page up and back down, open a page from a tab and
-go back. What they test is the system web view, so they are meant to compare web engines on one device: they only
-check what the platform shows (the ArkUI tree, web view URLs, screenshots, processes and the system's crash events)
-and give every run the same taps and fling-free drags. Give each engine a device class of its own, e.g.
-`--device-class harmonyos-servo`, which falls back to `harmonyos` expectations; results.json records the ArkWeb
-version. An app is skipped unless installed; the scenarios accept a terms dialog it shows on first start.
+only when named: `run webview_apps/`. They open each tab, drag its page up and back down, open a page from a tab and go
+back, and come back to the home tab from each other tab, whose page must look as it was left and still scroll: each tab
+has a web view of its own, and coming back must hand the input back to the home tab's. What they test is the system web
+view, so they are meant to compare web engines on one device: they only check what the platform shows (the ArkUI tree,
+web view URLs, screenshots, processes and the system's crash events) and give every run the same taps and fling-free
+drags. Give each engine a device class of its own, e.g. `--device-class harmonyos-servo`, which falls back to
+`harmonyos` expectations; results.json records the ArkWeb version. An app is skipped unless installed; the scenarios
+accept a terms dialog it shows on first start.
 
 The apps are defined in TOML: bundled is [arkweb-test](https://github.com/jschwe/arkweb-test), whose tabs page shows
 three web views (on OpenHarmony, `param set web.engine.enforce` picks the engine they all use), and
@@ -89,7 +91,8 @@ They need no WebDriver, so they work with any engine of the system web view. An 
   which doesn't change when it navigates (arkweb-test does): their visits can't tell the opened page by its URL;
 - its tabs are an ArkUI `TabBar` whose items are `selected` when shown and labelled with the tab's `label`;
 - each tab's page scrolls under a slow drag, isn't a single flat colour (the luminance's standard deviation is above
-  15) and stops changing, apart from small animations, within 20 s;
+  15) and stops changing, apart from small animations, within 20 s. A tab whose page doesn't scroll says
+  `scrolls = false`, and one whose page is a single colour `plain = true`, as arkweb-test's tabs 2 and 3 do;
 - Back closes a visited page and shows the tab's page again;
 - nothing stays in front of it but the system's terms dialog, which the scenarios accept.
 

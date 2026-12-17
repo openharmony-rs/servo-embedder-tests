@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Web view app scenarios come back to the home tab from each other tab and drag it again; tabs can be `plain`.
+
 ## 0.3.1
 
 Changes that can need action:

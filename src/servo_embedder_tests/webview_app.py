@@ -46,12 +46,14 @@ CRASH_EVENTS = ("CPP_CRASH", "JS_ERROR", "RUST_PANIC", "APP_FREEZE")
 @dataclass(frozen=True)
 class Screen:
     """A page as the layout shows it: the page in front is a web view whose URL ends with `url` ("" for any web view),
-    the selected tab has the label `tab`, native components show `texts`, and a tab bar shows or not (`tab_bar`)."""
+    the selected tab has the label `tab`, native components show `texts`, and a tab bar shows or not (`tab_bar`).
+    A `plain` page shows one flat colour, which captures then don't take for a page that didn't load."""
 
     url: str | None = None
     tab: str | None = None
     texts: tuple[str, ...] = ()
     tab_bar: bool | None = None
+    plain: bool = False
 
     def matches(self, layout: Layout) -> bool:
         if self.url is not None:
@@ -237,7 +239,7 @@ class WebViewApp:
                 continue
             area = content_area(layout)
             box = area.bounds if area is not None else layout.root.bounds
-            self._settle(path, box)
+            self._settle(path, box, screen.plain)
             # The page in front may have changed meanwhile.
             layout = self.device.dump_layout(dump)
             area = content_area(layout)
@@ -303,9 +305,10 @@ class WebViewApp:
             json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
 
-    def _settle(self, dest: Path, box: screenshots.Box, timeout: float = 20) -> None:
+    def _settle(self, dest: Path, box: screenshots.Box, plain: bool = False, timeout: float = 20) -> None:
         """Takes screenshots until `box` shows the same for SETTLED_FOR seconds and isn't blank, such as a loading
-        skeleton, and keeps the last at `dest`. Every change starts the time again, so that carousels can turn."""
+        skeleton, unless the page is `plain`, and keeps the last at `dest`. Every change starts the time again, so that
+        carousels can turn."""
         with tempfile.TemporaryDirectory() as directory:
             reference, current = Path(directory) / "reference.jpeg", Path(directory) / "current.jpeg"
             since: float | None = None
@@ -318,14 +321,16 @@ class WebViewApp:
                     shutil.copyfile(current, reference)
                     since = time.monotonic()
                     return False
-                return time.monotonic() - since >= SETTLED_FOR and screenshots.contrast(current, box) > MIN_CONTRAST
+                return time.monotonic() - since >= SETTLED_FOR and (
+                    plain or screenshots.contrast(current, box) > MIN_CONTRAST
+                )
 
             try:
                 wait_until(
                     settled, timeout=timeout, interval=0, message=f"the screen to stay the same {SETTLED_FOR:g} s"
                 )
             except ScenarioTimeout:
-                if current.is_file() and (contrast := screenshots.contrast(current, box)) <= MIN_CONTRAST:
+                if not plain and current.is_file() and (contrast := screenshots.contrast(current, box)) <= MIN_CONTRAST:
                     raise AssertionError(f"{dest.name}: the page stayed blank (contrast {contrast:.1f})") from None
                 raise
             finally:

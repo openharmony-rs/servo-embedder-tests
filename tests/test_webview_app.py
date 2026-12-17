@@ -1,7 +1,7 @@
 import pytest
 
 from servo_embedder_tests.scenarios.webview_apps import flows
-from servo_embedder_tests.scenarios.webview_apps.test_apps import BUNDLED
+from servo_embedder_tests.scenarios.webview_apps.test_apps import BUNDLED, _items
 from servo_embedder_tests.ui import Layout
 from servo_embedder_tests.webview_app import Point, Screen, content_area
 
@@ -58,6 +58,7 @@ def test_app_definitions_load_from_toml(tmp_path):
     assert bundled.name == "arkweb-test" and bundled.parameters == (("page", "tabs"),)
     assert bundled.ability == "EntryAbility"
     assert bundled.tabs[0].screen == Screen(url="/webview_apps/scroll.html", tab="Tab 1")
+    assert bundled.tabs[1].screen == Screen(url="", tab="Tab 2", plain=True) and not bundled.tabs[1].scrolls
     shop = tmp_path / "shop.toml"
     shop.write_text(
         '[[app]]\nname = "shop"\nbundle = "com.example.shop"\nhome = { tab = "Home" }\n'
@@ -72,3 +73,16 @@ def test_app_definitions_load_from_toml(tmp_path):
     shop.write_text(shop.read_text().replace('tab = "home"', 'tab = "cart"'))
     with pytest.raises(ValueError, match="'shop' lacks or misuses 'cart'"):
         flows.load([shop])
+
+
+def test_each_tab_but_the_home_tab_is_a_return(tmp_path):
+    (bundled,) = flows.load([BUNDLED])
+    assert flows.home_tab(bundled) is bundled.tabs[0]
+    assert [tab.name for tab in _items(bundled, "test_return")] == ["tab2", "tab3"]
+    shop = tmp_path / "shop.toml"
+    shop.write_text(
+        '[[app]]\nname = "shop"\nbundle = "com.example.shop"\nhome = { tab = "Home" }\n'
+        '[[app.tab]]\nname = "cart"\nlabel = "Cart"\n'
+    )
+    (app,) = flows.load([shop])
+    assert flows.home_tab(app) is None and _items(app, "test_return") == []

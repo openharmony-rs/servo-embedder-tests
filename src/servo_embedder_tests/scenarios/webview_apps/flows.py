@@ -1,5 +1,6 @@
-"""What the web view app scenarios do: open each tab and drag its page up and back down, and open a page from a
-tab, drag it, and go back. The apps, their tabs and visits are defined in TOML files (see `load`).
+"""What the web view app scenarios do: open each tab and drag its page up and back down, open a page from a tab,
+drag it, and go back, and come back to the home tab from each other tab and drag its page again. The apps, their tabs
+and visits are defined in TOML files (see `load`).
 
 The checks are coarse: the page shows, isn't blank, moves the way it was dragged and comes back, and nothing crashes.
 Each step in a test's steps.json says what its screenshot should show, for a reviewer to check the rest, and steps the
@@ -83,7 +84,9 @@ class App:
 
 
 def _screen(raw: dict[str, Any]) -> Screen:
-    return Screen(raw.get("url"), raw.get("tab"), tuple(raw.get("texts", ())), raw.get("tab_bar"))
+    return Screen(
+        raw.get("url"), raw.get("tab"), tuple(raw.get("texts", ())), raw.get("tab_bar"), raw.get("plain", False)
+    )
 
 
 def _app(raw: dict[str, Any], where: str) -> App:
@@ -93,7 +96,7 @@ def _app(raw: dict[str, Any], where: str) -> App:
             tab["name"]: Tab(
                 tab["name"],
                 tab["label"],
-                Screen(url=tab.get("url", ""), tab=tab["label"]),
+                Screen(url=tab.get("url", ""), tab=tab["label"], plain=tab.get("plain", False)),
                 tab.get("scrolls", True),
                 _screen(tab["interstitial"]) if "interstitial" in tab else None,
             )
@@ -130,10 +133,10 @@ def _app(raw: dict[str, Any], where: str) -> App:
 
 def load(paths: Sequence[Path]) -> list[App]:
     """The apps defined in `paths`, TOML files or folders of them. Each `[[app]]` has `name`, `bundle`, `label`,
-    `install`, `home` (a screen: `url`, `tab`, `texts`, `tab_bar`), optionally `start` (`page` of the harness's page
-    server or `url`, `parameters` and `ability`), `[[app.tab]]` tables (`name`, `label`, `url`, `scrolls`,
-    `interstitial`) and `[[app.visit]]` tables (`name`, `tab` by name, `target` [x, y], `screen`, `description`,
-    `drag_first`)."""
+    `install`, `home` (a screen: `url`, `tab`, `texts`, `tab_bar`, `plain`), optionally `start` (`page` of the
+    harness's page server or `url`, `parameters` and `ability`), `[[app.tab]]` tables (`name`, `label`, `url`,
+    `scrolls`, `plain`, `interstitial`) and `[[app.visit]]` tables (`name`, `tab` by name, `target` [x, y],
+    `screen`, `description`, `drag_first`)."""
     files = [file for path in paths for file in (sorted(path.glob("*.toml")) if path.is_dir() else [path])]
     apps: dict[str, App] = {}
     for file in files:
@@ -199,9 +202,43 @@ def check_visit(app: WebViewApp, visit: Visit) -> None:
     app.check_crashes()
 
 
-def open_tab(app: WebViewApp, tab: Tab) -> Capture:
+def home_tab(spec: App) -> Tab | None:
+    """The tab the app starts on."""
+    return next((tab for tab in spec.tabs if tab.label == spec.home.tab), None)
+
+
+def check_return(app: WebViewApp, home: Tab, other: Tab) -> None:
+    """Drags the home tab's page, opens `other` and drags its page, and comes back: the home tab's page must look as
+    it was left and still scroll. Each tab has a web view of its own, and coming back must hand the input back to the
+    home tab's."""
+    opened = open_tab(app, home)
+    distance = app.drag(DRAG)
+    left = app.capture("dragged-up", home.screen, _dragged(opened, "down", distance, home.scrolls))
+    check_moved(app, opened, left, -1 if home.scrolls else 0, distance)
+    shown = open_tab(app, other)
+    distance = app.drag(DRAG)
+    up = app.capture(f"{other.name}-dragged-up", other.screen, _dragged(shown, "down", distance, other.scrolls))
+    check_moved(app, shown, up, -1 if other.scrolls else 0, distance)
+    back = open_tab(app, home, f"{home.name}-again", f"{left.name} again, as it was before the {other.label} tab")
+    difference = screenshots.difference(left.screenshot, back.screenshot, back.box)
+    # Parts that change by themselves, such as a carousel, may differ, but the rest must be where it was left: a page
+    # that was reloaded or lost its scroll position moved.
+    shift: int | None = 0
+    if difference >= MAX_BACK_DIFFERENCE:
+        shift = screenshots.vertical_shift(left.screenshot, back.screenshot, back.box, back.box[3] - back.box[1])
+    app.note(back, difference_to_before=round(difference, 1), shift_from_before=shift)
+    how = "a different page" if shift is None else f"moved {shift} px"
+    assert shift == 0, f"the {home.label} tab's page isn't as it was left after coming back ({how})"
+    distance = app.drag(-DRAG_BACK)
+    down = app.capture("dragged-down", home.screen, _dragged(back, "back up", distance, home.scrolls))
+    check_moved(app, back, down, 1 if home.scrolls else 0, distance)
+    app.check_running()
+    app.check_crashes()
+
+
+def open_tab(app: WebViewApp, tab: Tab, name: str | None = None, expect: str | None = None) -> Capture:
     app.tap_tab(tab.label)
-    return app.capture(tab.name, tab.screen, f"the {tab.label} tab's page", tab.interstitial)
+    return app.capture(name or tab.name, tab.screen, expect or f"the {tab.label} tab's page", tab.interstitial)
 
 
 def check_moved(app: WebViewApp, before: Capture, after: Capture, direction: int, distance: int) -> None:
