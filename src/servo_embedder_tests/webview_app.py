@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import screenshots
-from .errors import AppCrashed, ScenarioError, ScenarioTimeout
+from .errors import AppCrashed, ScenarioError, ScenarioTimeout, skip_unprepared
 from .oracles import wait_until
 from .platform import OhosDevice
 from .ui import Layout, Node
@@ -110,11 +110,15 @@ def content_area(layout: Layout) -> Node | None:
 
 
 class WebViewApp:
-    """An app on an hdc device whose pages are system web views, recording the steps of a test in `artifacts`."""
+    """An app on an hdc device whose pages are system web views, recording the steps of a test in `artifacts`. `label`
+    is what it's called on the device, by default its bundle name."""
 
-    def __init__(self, device: OhosDevice, bundle: str, artifacts: Path, ability: str = "EntryAbility") -> None:
+    def __init__(
+        self, device: OhosDevice, bundle: str, artifacts: Path, ability: str = "EntryAbility", label: str | None = None
+    ) -> None:
         self.device = device
         self.bundle = bundle
+        self.label = label or bundle
         self.ability = ability
         self.artifacts = artifacts
         self.pid: int | None = None
@@ -214,19 +218,31 @@ class WebViewApp:
         self.device.key("Back")
 
     def capture(
-        self, name: str, screen: Screen, expect: str, interstitial: Screen | None = None, timeout: float = 45
+        self,
+        name: str,
+        screen: Screen,
+        expect: str,
+        interstitial: Screen | None = None,
+        login: Screen | None = None,
+        timeout: float = 45,
     ) -> Capture:
         """Waits for `screen` and for the screen to settle, and keeps a screenshot and the layout as the next step, with
-        `expect`, what it should show. An `interstitial` page that shows up in front, such as a login page, is kept as
-        a step of its own and closed with Back."""
+        `expect`, what it should show. An `interstitial` page that shows up in front is kept as a step of its own and
+        closed with Back. If the app's `login` page shows up instead, nobody is logged in: it's kept as a step and the
+        test skips."""
         self._count += 1
         stem = f"{self._count:02d}-{name}"
         dump, path = self.artifacts / f"{stem}.json", self.artifacts / f"{stem}.jpeg"
-        screens = (screen,) if interstitial is None else (screen, interstitial)
+        screens = tuple(shown for shown in (screen, interstitial, login) if shown is not None)
         closed = False
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             shown, layout = self.wait_for(*screens, dump=dump)
+            if shown is login:
+                self._keep(f"{stem}-login", login, f"{login}, the login page: nobody is logged in, so the test skips")
+                skip_unprepared(
+                    f"nobody is logged in to {self.label}: {stem} showed its login page; log in to it on the device"
+                )
             if shown is interstitial:
                 if closed:
                     raise AssertionError(f"{stem}: {interstitial} came back after Back")

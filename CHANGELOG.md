@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Web view app scenarios come back to the home tab from each other tab and drag it again; tabs can be `plain`.
+- Web view app tabs can name a `login` page: their tests skip when it shows, listed apart as the device not prepared.
 
 ## 0.3.1
 

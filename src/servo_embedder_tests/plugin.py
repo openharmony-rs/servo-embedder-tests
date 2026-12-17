@@ -20,7 +20,7 @@ from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.remote.webdriver import WebDriver
 
 from .engines import ArkWebEngine, Engine, ServoshellEngine
-from .errors import AppCrashed, ScenarioError, ScenarioTimeout
+from .errors import UNPREPARED, AppCrashed, ScenarioError, ScenarioTimeout
 from .expectations import Expectations, Result, RunReport
 from .page_scenarios import Describer, PageRuns, Renderer
 from .pages import PageServer
@@ -343,12 +343,21 @@ def _markdown_summary(report: RunReport) -> str:
         lines += [f"| `{r.key}` | {'/'.join(r.expected)} | {r.status} |" for r in unexpected]
     else:
         lines.append("No unexpected results.")
+    if unprepared := _unprepared(report):
+        lines += [f"\n**Not tested: the device isn't prepared for {len(unprepared)} test(s)**\n"]
+        lines += ["| Test | Why, and what to do |", "| --- | --- |"]
+        lines += [f"| `{r.key}` | {r.message.removeprefix(UNPREPARED)} |" for r in unprepared]
     if failed := _failed_comparisons(report):
         lines.append(
             f"\n{failed} page scenario comparison(s) failed; `servo-embedder-tests skill` prints where the skill for "
             "triaging them is."
         )
     return "\n".join(lines) + "\n\n"
+
+
+def _unprepared(report: RunReport) -> list[Result]:
+    """The tests skipped because the device isn't prepared for them."""
+    return [r for r in report.results.values() if r.status == "SKIP" and r.message.startswith(UNPREPARED)]
 
 
 def _failed_comparisons(report: RunReport) -> int:
@@ -480,6 +489,10 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter, config: p
         terminalreporter.line(f"UNEXPECTED {result.status} (expected {'/'.join(result.expected)}): {result.key}")
     if not unexpected:
         terminalreporter.line("no unexpected results")
+    if unprepared := _unprepared(run.report):
+        terminalreporter.line(f"NOT TESTED: the device isn't prepared for {len(unprepared)} test(s):", yellow=True)
+        for result in unprepared:
+            terminalreporter.line(f"  {result.key}: {result.message.removeprefix(UNPREPARED)}", yellow=True)
     if run.page_report is not None:
         terminalreporter.line(f"page scenario report: {run.page_report}")
         standalone = run.page_report.with_name("report-standalone.html")

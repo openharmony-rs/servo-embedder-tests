@@ -15,9 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from servo_embedder_tests import screenshots
+from servo_embedder_tests.errors import skip_unprepared
 from servo_embedder_tests.platform import OhosDevice
 from servo_embedder_tests.webview_app import Capture, Point, Screen, WebViewApp
 
@@ -45,8 +44,10 @@ class Tab:
     screen: Screen
     # Whether its page scrolls. A page that doesn't is only checked not to move; what it shows is for the reviewer.
     scrolls: bool = True
-    # A page the tab may open in front of its own, such as a login page, which Back closes.
+    # A page the tab may open in front of its own, which Back closes.
     interstitial: Screen | None = None
+    # The login page the app opens instead of the tab's page when nobody is logged in: its tests then skip.
+    login: Screen | None = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +100,7 @@ def _app(raw: dict[str, Any], where: str) -> App:
                 Screen(url=tab.get("url", ""), tab=tab["label"], plain=tab.get("plain", False)),
                 tab.get("scrolls", True),
                 _screen(tab["interstitial"]) if "interstitial" in tab else None,
+                _screen(tab["login"]) if "login" in tab else None,
             )
             for tab in raw.get("tab", [])
         }
@@ -135,7 +137,7 @@ def load(paths: Sequence[Path]) -> list[App]:
     """The apps defined in `paths`, TOML files or folders of them. Each `[[app]]` has `name`, `bundle`, `label`,
     `install`, `home` (a screen: `url`, `tab`, `texts`, `tab_bar`, `plain`), optionally `start` (`page` of the
     harness's page server or `url`, `parameters` and `ability`), `[[app.tab]]` tables (`name`, `label`, `url`,
-    `scrolls`, `plain`, `interstitial`) and `[[app.visit]]` tables (`name`, `tab` by name, `target` [x, y],
+    `scrolls`, `plain`, `interstitial`, `login`) and `[[app.visit]]` tables (`name`, `tab` by name, `target` [x, y],
     `screen`, `description`, `drag_first`)."""
     files = [file for path in paths for file in (sorted(path.glob("*.toml")) if path.is_dir() else [path])]
     apps: dict[str, App] = {}
@@ -151,8 +153,8 @@ def load(paths: Sequence[Path]) -> list[App]:
 
 def launch(spec: App, device: OhosDevice, artifacts: Path, start_url: str | None = None) -> Iterator[WebViewApp]:
     if not device.is_installed(spec.bundle):
-        pytest.skip(f"{spec.bundle} is not installed: {spec.install}")
-    app = WebViewApp(device, spec.bundle, artifacts, spec.ability)
+        skip_unprepared(f"{spec.bundle} is not installed: {spec.install}")
+    app = WebViewApp(device, spec.bundle, artifacts, spec.ability, spec.label)
     try:
         try:
             app.start(spec.home, start_url or spec.start_url, spec.parameters)
@@ -238,7 +240,9 @@ def check_return(app: WebViewApp, home: Tab, other: Tab) -> None:
 
 def open_tab(app: WebViewApp, tab: Tab, name: str | None = None, expect: str | None = None) -> Capture:
     app.tap_tab(tab.label)
-    return app.capture(name or tab.name, tab.screen, expect or f"the {tab.label} tab's page", tab.interstitial)
+    return app.capture(
+        name or tab.name, tab.screen, expect or f"the {tab.label} tab's page", tab.interstitial, tab.login
+    )
 
 
 def check_moved(app: WebViewApp, before: Capture, after: Capture, direction: int, distance: int) -> None:

@@ -75,6 +75,12 @@ name = "home"
 label = "Home"
 url = "/pages/index.html"
 
+[[app.tab]]
+name = "cart"
+label = "Cart"
+url = "/pages/cart.html"
+login = { url = "/pages/login.html" }                # shown instead when nobody is logged in: the tests skip
+
 [[app.visit]]
 name = "product"
 tab = "home"
@@ -95,6 +101,11 @@ They need no WebDriver, so they work with any engine of the system web view. An 
   `scrolls = false`, and one whose page is a single colour `plain = true`, as arkweb-test's tabs 2 and 3 do;
 - Back closes a visited page and shows the tab's page again;
 - nothing stays in front of it but the system's terms dialog, which the scenarios accept.
+
+A tab that only works for someone logged in to the app names the app's `login` page. When the app shows it instead of
+the tab's page, the tab's tests skip. The end of the run lists these skips apart, in the terminal and the GitHub step
+summary, as tests the device isn't prepared for, with what to do, and so it does for apps that aren't installed; their
+message in results.json starts with "the device isn't prepared:".
 
 Their checks are coarse, so a run is meant to be reviewed, by a person or an agent. Each test's artifacts folder has
 `overview.jpeg`, the steps side by side; `steps.json`, every step's screenshot and layout dump with what it should

@@ -64,14 +64,16 @@ def test_app_definitions_load_from_toml(tmp_path):
         '[[app]]\nname = "shop"\nbundle = "com.example.shop"\nhome = { tab = "Home" }\n'
         'start = { ability = "MainAbility" }\n'
         '[[app.tab]]\nname = "home"\nlabel = "Home"\nurl = "/index.html"\n'
+        '[[app.tab]]\nname = "cart"\nlabel = "Cart"\nlogin = { url = "/login.html" }\n'
         '[[app.visit]]\nname = "product"\ntab = "home"\ntarget = [0.5, 0.3]\nscreen = { url = "/p.html" }\n'
         'description = "a product"\n'
     )
     (app,) = flows.load([shop])
     assert app.visits[0].tab is app.tabs[0] and app.visits[0].target == Point(0.5, 0.3)
     assert app.ability == "MainAbility"
-    shop.write_text(shop.read_text().replace('tab = "home"', 'tab = "cart"'))
-    with pytest.raises(ValueError, match="'shop' lacks or misuses 'cart'"):
+    assert app.tabs[0].login is None and app.tabs[1].login == Screen(url="/login.html")
+    shop.write_text(shop.read_text().replace('tab = "home"', 'tab = "basket"'))
+    with pytest.raises(ValueError, match="'shop' lacks or misuses 'basket'"):
         flows.load([shop])
 
 
