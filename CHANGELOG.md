@@ -4,6 +4,7 @@
 
 - Web view app scenarios come back to the home tab from each other tab and drag it again; tabs can be `plain`.
 - Web view app tabs can name a `login` page: their tests skip when it shows, listed apart as the device not prepared.
+- Going back to a page allows parts that change by themselves, such as carousels, if the rest is where it was.
 
 ## 0.3.1
 

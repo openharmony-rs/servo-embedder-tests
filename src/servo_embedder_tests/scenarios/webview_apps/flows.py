@@ -31,7 +31,7 @@ MAX_SHIFT = 1.25
 MIN_SCROLL = 200
 # Luminance difference (0-255) a page that doesn't scroll may show after a drag.
 MAX_UNCHANGED = 3
-# Luminance difference allowed between a page before opening another one and after coming back. Other pages differ
+# Luminance difference under which a page counts as unchanged between leaving it and coming back. Other pages differ
 # by 30 or more.
 MAX_BACK_DIFFERENCE = 10
 
@@ -197,9 +197,7 @@ def check_visit(app: WebViewApp, visit: Visit) -> None:
     check_moved(app, shown, up, -1, distance)
     app.back()
     back = app.capture("back", visit.tab.screen, f"{before.name} again, as it was: Back closed {shown.name}")
-    difference = screenshots.difference(before.screenshot, back.screenshot, back.box)
-    app.note(back, difference_to_before=round(difference, 1))
-    assert difference < MAX_BACK_DIFFERENCE, f"the page looks different after going back (difference {difference:.1f})"
+    check_as_left(app, before, back, "after going back")
     app.check_running()
     app.check_crashes()
 
@@ -222,15 +220,7 @@ def check_return(app: WebViewApp, home: Tab, other: Tab) -> None:
     up = app.capture(f"{other.name}-dragged-up", other.screen, _dragged(shown, "down", distance, other.scrolls))
     check_moved(app, shown, up, -1 if other.scrolls else 0, distance)
     back = open_tab(app, home, f"{home.name}-again", f"{left.name} again, as it was before the {other.label} tab")
-    difference = screenshots.difference(left.screenshot, back.screenshot, back.box)
-    # Parts that change by themselves, such as a carousel, may differ, but the rest must be where it was left: a page
-    # that was reloaded or lost its scroll position moved.
-    shift: int | None = 0
-    if difference >= MAX_BACK_DIFFERENCE:
-        shift = screenshots.vertical_shift(left.screenshot, back.screenshot, back.box, back.box[3] - back.box[1])
-    app.note(back, difference_to_before=round(difference, 1), shift_from_before=shift)
-    how = "a different page" if shift is None else f"moved {shift} px"
-    assert shift == 0, f"the {home.label} tab's page isn't as it was left after coming back ({how})"
+    check_as_left(app, left, back, f"after coming back from the {other.label} tab")
     distance = app.drag(-DRAG_BACK)
     down = app.capture("dragged-down", home.screen, _dragged(back, "back up", distance, home.scrolls))
     check_moved(app, back, down, 1 if home.scrolls else 0, distance)
@@ -243,6 +233,19 @@ def open_tab(app: WebViewApp, tab: Tab, name: str | None = None, expect: str | N
     return app.capture(
         name or tab.name, tab.screen, expect or f"the {tab.label} tab's page", tab.interstitial, tab.login
     )
+
+
+def check_as_left(app: WebViewApp, left: Capture, back: Capture, when: str) -> None:
+    """Checks that the page shows in `back` as it was `left`. Parts that change by themselves, such as a carousel or a
+    feed's suggestions, may differ, but the rest must be where it was: a page that was reloaded or lost its scroll
+    position moved."""
+    difference = screenshots.difference(left.screenshot, back.screenshot, back.box)
+    shift: int | None = 0
+    if difference >= MAX_BACK_DIFFERENCE:
+        shift = screenshots.vertical_shift(left.screenshot, back.screenshot, back.box, back.box[3] - back.box[1])
+    app.note(back, difference_to_before=round(difference, 1), shift_from_before=shift)
+    how = "a different page" if shift is None else f"moved {shift} px"
+    assert shift == 0, f"{back.name}: the page isn't as it was left {when} ({how}, difference {difference:.1f})"
 
 
 def check_moved(app: WebViewApp, before: Capture, after: Capture, direction: int, distance: int) -> None:
