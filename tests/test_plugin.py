@@ -140,6 +140,37 @@ def test_failed_comparisons_point_at_the_skill(pytester, monkeypatch, tmp_path):
     assert "1 page scenario comparison(s) failed; `servo-embedder-tests skill`" in summary.read_text(encoding="utf-8")
 
 
+def test_tests_the_device_isnt_prepared_for_are_listed_apart(pytester, monkeypatch, tmp_path):
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    pytester.makepyfile(
+        test_fake=textwrap.dedent(
+            """
+            import pytest
+            from servo_embedder_tests.errors import skip_unprepared
+
+            def test_logged_out(): skip_unprepared("nobody is logged in to Shop; log in to it on the device")
+            def test_by_design(): pytest.skip("only on Mondays")
+            """
+        )
+    )
+    result = pytester.runpytest("--platform", "desktop", "--device-class", "linux", "--artifacts", "out")
+    result.assert_outcomes(skipped=2)
+    result.stdout.fnmatch_lines(
+        [
+            "NOT TESTED: the device isn't prepared for 1 test(s):",
+            "  test_fake.py::test_logged_out: nobody is logged in to Shop; log in to it on the device",
+        ]
+    )
+    assert "only on Mondays" not in result.stdout.str().split("servo-embedder-tests")[-1]
+    data = json.loads((pytester.path / "out" / "results.json").read_text())["results"]
+    assert data["test_fake.py::test_logged_out"]["status"] == "SKIP"
+    assert data["test_fake.py::test_logged_out"]["message"].startswith("the device isn't prepared: nobody is logged")
+    text = summary.read_text(encoding="utf-8")
+    assert "**Not tested: the device isn't prepared for 1 test(s)**" in text
+    assert "| `test_fake.py::test_logged_out` | nobody is logged in to Shop; log in to it on the device |" in text
+
+
 def test_a_marker_shortens_the_timeout_of_a_test(pytester):
     pytester.makepyfile(
         test_slow=textwrap.dedent(

@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import screenshots
-from .errors import AppCrashed, ScenarioError, ScenarioTimeout
+from .errors import AppCrashed, ScenarioError, ScenarioTimeout, skip_unprepared
 from .oracles import wait_until
 from .platform import OhosDevice
 from .ui import Layout, Node
@@ -46,12 +46,14 @@ CRASH_EVENTS = ("CPP_CRASH", "JS_ERROR", "RUST_PANIC", "APP_FREEZE")
 @dataclass(frozen=True)
 class Screen:
     """A page as the layout shows it: the page in front is a web view whose URL ends with `url` ("" for any web view),
-    the selected tab has the label `tab`, native components show `texts`, and a tab bar shows or not (`tab_bar`)."""
+    the selected tab has the label `tab`, native components show `texts`, and a tab bar shows or not (`tab_bar`).
+    A `plain` page shows one flat colour, which captures then don't take for a page that didn't load."""
 
     url: str | None = None
     tab: str | None = None
     texts: tuple[str, ...] = ()
     tab_bar: bool | None = None
+    plain: bool = False
 
     def matches(self, layout: Layout) -> bool:
         if self.url is not None:
@@ -108,11 +110,15 @@ def content_area(layout: Layout) -> Node | None:
 
 
 class WebViewApp:
-    """An app on an hdc device whose pages are system web views, recording the steps of a test in `artifacts`."""
+    """An app on an hdc device whose pages are system web views, recording the steps of a test in `artifacts`. `label`
+    is what it's called on the device, by default its bundle name."""
 
-    def __init__(self, device: OhosDevice, bundle: str, artifacts: Path, ability: str = "EntryAbility") -> None:
+    def __init__(
+        self, device: OhosDevice, bundle: str, artifacts: Path, ability: str = "EntryAbility", label: str | None = None
+    ) -> None:
         self.device = device
         self.bundle = bundle
+        self.label = label or bundle
         self.ability = ability
         self.artifacts = artifacts
         self.pid: int | None = None
@@ -212,19 +218,31 @@ class WebViewApp:
         self.device.key("Back")
 
     def capture(
-        self, name: str, screen: Screen, expect: str, interstitial: Screen | None = None, timeout: float = 45
+        self,
+        name: str,
+        screen: Screen,
+        expect: str,
+        interstitial: Screen | None = None,
+        login: Screen | None = None,
+        timeout: float = 45,
     ) -> Capture:
         """Waits for `screen` and for the screen to settle, and keeps a screenshot and the layout as the next step, with
-        `expect`, what it should show. An `interstitial` page that shows up in front, such as a login page, is kept as
-        a step of its own and closed with Back."""
+        `expect`, what it should show. An `interstitial` page that shows up in front is kept as a step of its own and
+        closed with Back. If the app's `login` page shows up instead, nobody is logged in: it's kept as a step and the
+        test skips."""
         self._count += 1
         stem = f"{self._count:02d}-{name}"
         dump, path = self.artifacts / f"{stem}.json", self.artifacts / f"{stem}.jpeg"
-        screens = (screen,) if interstitial is None else (screen, interstitial)
+        screens = tuple(shown for shown in (screen, interstitial, login) if shown is not None)
         closed = False
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             shown, layout = self.wait_for(*screens, dump=dump)
+            if shown is login:
+                self._keep(f"{stem}-login", login, f"{login}, the login page: nobody is logged in, so the test skips")
+                skip_unprepared(
+                    f"nobody is logged in to {self.label}: {stem} showed its login page; log in to it on the device"
+                )
             if shown is interstitial:
                 if closed:
                     raise AssertionError(f"{stem}: {interstitial} came back after Back")
@@ -237,7 +255,7 @@ class WebViewApp:
                 continue
             area = content_area(layout)
             box = area.bounds if area is not None else layout.root.bounds
-            self._settle(path, box)
+            self._settle(path, box, screen.plain)
             # The page in front may have changed meanwhile.
             layout = self.device.dump_layout(dump)
             area = content_area(layout)
@@ -303,9 +321,10 @@ class WebViewApp:
             json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
 
-    def _settle(self, dest: Path, box: screenshots.Box, timeout: float = 20) -> None:
+    def _settle(self, dest: Path, box: screenshots.Box, plain: bool = False, timeout: float = 20) -> None:
         """Takes screenshots until `box` shows the same for SETTLED_FOR seconds and isn't blank, such as a loading
-        skeleton, and keeps the last at `dest`. Every change starts the time again, so that carousels can turn."""
+        skeleton, unless the page is `plain`, and keeps the last at `dest`. Every change starts the time again, so that
+        carousels can turn."""
         with tempfile.TemporaryDirectory() as directory:
             reference, current = Path(directory) / "reference.jpeg", Path(directory) / "current.jpeg"
             since: float | None = None
@@ -318,14 +337,16 @@ class WebViewApp:
                     shutil.copyfile(current, reference)
                     since = time.monotonic()
                     return False
-                return time.monotonic() - since >= SETTLED_FOR and screenshots.contrast(current, box) > MIN_CONTRAST
+                return time.monotonic() - since >= SETTLED_FOR and (
+                    plain or screenshots.contrast(current, box) > MIN_CONTRAST
+                )
 
             try:
                 wait_until(
                     settled, timeout=timeout, interval=0, message=f"the screen to stay the same {SETTLED_FOR:g} s"
                 )
             except ScenarioTimeout:
-                if current.is_file() and (contrast := screenshots.contrast(current, box)) <= MIN_CONTRAST:
+                if not plain and current.is_file() and (contrast := screenshots.contrast(current, box)) <= MIN_CONTRAST:
                     raise AssertionError(f"{dest.name}: the page stayed blank (contrast {contrast:.1f})") from None
                 raise
             finally:

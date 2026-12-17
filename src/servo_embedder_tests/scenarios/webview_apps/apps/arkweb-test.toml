@@ -1,6 +1,6 @@
 # arkweb-test shows pages in ArkWeb's Web component, the system web view; `param set web.engine.enforce` picks the
-# engine it uses. Started with `--ps page tabs`, its first tab's web view loads the start URL. Its other two tabs show
-# built-in pages of one colour, too plain for the checks, so they aren't listed.
+# engine it uses. Started with `--ps page tabs`, its first tab's web view loads the start URL. Its other two tabs each
+# have a web view of their own, showing a built-in page of one colour that doesn't scroll.
 
 [[app]]
 name = "arkweb-test"
@@ -14,3 +14,15 @@ start = { page = "webview_apps/scroll.html", parameters = { page = "tabs" } }
 name = "scroll"
 label = "Tab 1"
 url = "/webview_apps/scroll.html"
+
+[[app.tab]]
+name = "tab2"
+label = "Tab 2"
+scrolls = false
+plain = true
+
+[[app.tab]]
+name = "tab3"
+label = "Tab 3"
+scrolls = false
+plain = true
